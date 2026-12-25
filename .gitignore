@@ -1,0 +1,24 @@
+# Gradle & Build outputs
+.gradle/
+build/
+app/build/
+captures/
+.cxx/
+.externalNativeBuild/
+
+# Local environment & signing
+local.properties
+*.keystore
+*.jks
+
+# Built binaries
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# IDE & OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db

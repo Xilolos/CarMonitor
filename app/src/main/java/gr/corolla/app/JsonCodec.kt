@@ -1,0 +1,566 @@
+package gr.corolla.app
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class BackupPayload(
+    val odometerKm: Double,
+    val odometerInitialized: Boolean,
+    val globalLeadKm: Int,
+    val carBtAddress: String?,
+    val carBtName: String?,
+    val trackingEnabled: Boolean,
+    val permissionsHidden: Boolean,
+    val items: List<MaintenanceItem>,
+    val documents: List<CarDocument>,
+    val serviceLog: List<ServiceLogEntry>,
+    val trips: List<TripRecord>,
+    val oilCheckState: OilCheckState,
+    val tireBatteryState: TireBatteryState,
+    val parkingSpot: ParkingSpot?,
+    val lpgTankState: LpgTankState = LpgTankState(),
+    val vehicleProfile: VehicleProfile = VehicleProfile(),
+    val appearance: AppAppearance = AppAppearance()
+)
+
+object JsonCodec {
+
+    fun encodeItems(items: List<MaintenanceItem>): String = itemsToArray(items).toString()
+
+    fun decodeItems(raw: String): List<MaintenanceItem> {
+        return try {
+            arrayToItems(JSONArray(raw))
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun encodeDocuments(docs: List<CarDocument>): String = docsToArray(docs).toString()
+
+    fun decodeDocuments(raw: String): List<CarDocument> {
+        return try {
+            arrayToDocs(JSONArray(raw))
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun encodeServiceLog(entries: List<ServiceLogEntry>): String = serviceLogToArray(entries).toString()
+
+    fun decodeServiceLog(raw: String): List<ServiceLogEntry> {
+        return try {
+            arrayToServiceLog(JSONArray(raw))
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun encodeTrips(trips: List<TripRecord>): String = tripsToArray(trips).toString()
+
+    fun decodeTrips(raw: String): List<TripRecord> {
+        return try {
+            arrayToTrips(JSONArray(raw))
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun encodeParking(spot: ParkingSpot): String = parkingToObject(spot).toString()
+
+    fun decodeParking(raw: String): ParkingSpot? {
+        return try {
+            objectToParking(JSONObject(raw))
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun encodeOilState(state: OilCheckState): String = oilStateToObject(state).toString()
+
+    fun decodeOilState(raw: String): OilCheckState {
+        return try {
+            objectToOilState(JSONObject(raw))
+        } catch (_: Exception) {
+            OilCheckState()
+        }
+    }
+
+    fun encodeTireBattery(state: TireBatteryState): String = tireBatteryToObject(state).toString()
+
+    fun decodeTireBattery(raw: String): TireBatteryState {
+        return try {
+            objectToTireBattery(JSONObject(raw))
+        } catch (_: Exception) {
+            TireBatteryState()
+        }
+    }
+
+    fun encodeLpgTank(state: LpgTankState): String = lpgTankToObject(state).toString()
+
+    fun decodeLpgTank(raw: String): LpgTankState {
+        return try {
+            objectToLpgTank(JSONObject(raw))
+        } catch (_: Exception) {
+            LpgTankState()
+        }
+    }
+
+    fun encodeBackup(payload: BackupPayload): String {
+        val root = JSONObject()
+        root.put("schemaVersion", 1)
+        root.put("appId", "gr.corolla.app")
+        root.put("exportedAtMs", System.currentTimeMillis())
+        root.put("odometerKm", payload.odometerKm)
+        root.put("odometerInitialized", payload.odometerInitialized)
+        root.put("globalLeadKm", payload.globalLeadKm)
+        payload.carBtAddress?.let { root.put("carBtAddress", it) }
+        payload.carBtName?.let { root.put("carBtName", it) }
+        root.put("trackingEnabled", payload.trackingEnabled)
+        root.put("permissionsHidden", payload.permissionsHidden)
+        root.put("items", itemsToArray(payload.items))
+        root.put("documents", docsToArray(payload.documents))
+        root.put("serviceLog", serviceLogToArray(payload.serviceLog))
+        root.put("trips", tripsToArray(payload.trips))
+        root.put("oilCheckState", oilStateToObject(payload.oilCheckState))
+        root.put("tireBatteryState", tireBatteryToObject(payload.tireBatteryState))
+        root.put("lpgTankState", lpgTankToObject(payload.lpgTankState))
+        payload.parkingSpot?.let { root.put("parkingSpot", parkingToObject(it)) }
+        root.put("vehicleProfile", vehicleProfileToObject(payload.vehicleProfile))
+        root.put("appearance", appearanceToObject(payload.appearance))
+        return root.toString(2)
+    }
+
+    fun decodeBackup(raw: String): BackupPayload? {
+        return try {
+            val root = JSONObject(raw)
+            if (!root.has("odometerKm") || !root.has("items")) return null
+            val odo = root.getDouble("odometerKm")
+            if (odo.isNaN() || odo.isInfinite() || odo < 0.0) return null
+
+            BackupPayload(
+                odometerKm = odo,
+                odometerInitialized = root.optBoolean("odometerInitialized", true),
+                globalLeadKm = root.optInt("globalLeadKm", PrefsRepository.DEFAULT_GLOBAL_LEAD_KM).coerceAtLeast(1),
+                carBtAddress = optNullableString(root, "carBtAddress"),
+                carBtName = optNullableString(root, "carBtName"),
+                trackingEnabled = root.optBoolean("trackingEnabled", false),
+                permissionsHidden = root.optBoolean("permissionsHidden", false),
+                items = arrayToItems(root.getJSONArray("items")),
+                documents = if (root.has("documents") && !root.isNull("documents")) {
+                    arrayToDocs(root.getJSONArray("documents"))
+                } else {
+                    DefaultDocuments.createDefaults()
+                },
+                serviceLog = if (root.has("serviceLog") && !root.isNull("serviceLog")) {
+                    arrayToServiceLog(root.getJSONArray("serviceLog"))
+                } else {
+                    emptyList()
+                },
+                trips = if (root.has("trips") && !root.isNull("trips")) {
+                    arrayToTrips(root.getJSONArray("trips"))
+                } else {
+                    emptyList()
+                },
+                oilCheckState = if (root.has("oilCheckState") && !root.isNull("oilCheckState")) {
+                    objectToOilState(root.getJSONObject("oilCheckState"))
+                } else {
+                    OilCheckState()
+                },
+                tireBatteryState = if (root.has("tireBatteryState") && !root.isNull("tireBatteryState")) {
+                    objectToTireBattery(root.getJSONObject("tireBatteryState"))
+                } else {
+                    TireBatteryState()
+                },
+                parkingSpot = if (root.has("parkingSpot") && !root.isNull("parkingSpot")) {
+                    objectToParking(root.getJSONObject("parkingSpot"))
+                } else {
+                    null
+                },
+                lpgTankState = if (root.has("lpgTankState") && !root.isNull("lpgTankState")) {
+                    objectToLpgTank(root.getJSONObject("lpgTankState"))
+                } else {
+                    LpgTankState()
+                },
+                vehicleProfile = if (root.has("vehicleProfile") && !root.isNull("vehicleProfile")) {
+                    objectToVehicleProfile(root.getJSONObject("vehicleProfile"))
+                } else {
+                    VehicleProfile()
+                },
+                appearance = if (root.has("appearance") && !root.isNull("appearance")) {
+                    objectToAppearance(root.getJSONObject("appearance"))
+                } else {
+                    AppAppearance()
+                }
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun itemsToArray(items: List<MaintenanceItem>): JSONArray {
+        val arr = JSONArray()
+        for (item in items) {
+            val obj = JSONObject()
+            obj.put("id", item.id)
+            obj.put("name", item.name)
+            item.intervalKm?.let { obj.put("intervalKm", it) }
+            item.intervalMonths?.let { obj.put("intervalMonths", it) }
+            item.lastDoneKm?.let { obj.put("lastDoneKm", it) }
+            item.lastDoneDateEpochDay?.let { obj.put("lastDoneDateEpochDay", it) }
+            item.leadKmOverride?.let { obj.put("leadKmOverride", it) }
+            item.notifiedSoonCycleKey?.let { obj.put("notifiedSoonCycleKey", it) }
+            item.notifiedOverdueCycleKey?.let { obj.put("notifiedOverdueCycleKey", it) }
+            arr.put(obj)
+        }
+        return arr
+    }
+
+    private fun arrayToItems(arr: JSONArray): List<MaintenanceItem> {
+        val result = ArrayList<MaintenanceItem>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            result.add(
+                MaintenanceItem(
+                    id = obj.getString("id"),
+                    name = obj.getString("name"),
+                    intervalKm = optNullableInt(obj, "intervalKm"),
+                    intervalMonths = optNullableInt(obj, "intervalMonths"),
+                    lastDoneKm = optNullableDouble(obj, "lastDoneKm"),
+                    lastDoneDateEpochDay = optNullableLong(obj, "lastDoneDateEpochDay"),
+                    leadKmOverride = optNullableInt(obj, "leadKmOverride"),
+                    notifiedSoonCycleKey = optNullableString(obj, "notifiedSoonCycleKey"),
+                    notifiedOverdueCycleKey = optNullableString(obj, "notifiedOverdueCycleKey")
+                )
+            )
+        }
+        return result
+    }
+
+    private fun docsToArray(docs: List<CarDocument>): JSONArray {
+        val arr = JSONArray()
+        for (doc in docs) {
+            val obj = JSONObject()
+            obj.put("id", doc.id)
+            obj.put("name", doc.name)
+            doc.expiryEpochDay?.let { obj.put("expiryEpochDay", it) }
+            doc.renewalMonths?.let { obj.put("renewalMonths", it) }
+            obj.put("leadDays", doc.leadDays)
+            if (doc.note.isNotEmpty()) obj.put("note", doc.note)
+            doc.notifiedSoonKey?.let { obj.put("notifiedSoonKey", it) }
+            doc.notifiedOverdueKey?.let { obj.put("notifiedOverdueKey", it) }
+            arr.put(obj)
+        }
+        return arr
+    }
+
+    private fun arrayToDocs(arr: JSONArray): List<CarDocument> {
+        val result = ArrayList<CarDocument>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            result.add(
+                CarDocument(
+                    id = obj.getString("id"),
+                    name = obj.getString("name"),
+                    expiryEpochDay = optNullableLong(obj, "expiryEpochDay"),
+                    renewalMonths = optNullableInt(obj, "renewalMonths"),
+                    leadDays = obj.optInt("leadDays", 30).coerceAtLeast(1),
+                    note = obj.optString("note", ""),
+                    notifiedSoonKey = optNullableString(obj, "notifiedSoonKey"),
+                    notifiedOverdueKey = optNullableString(obj, "notifiedOverdueKey")
+                )
+            )
+        }
+        return result
+    }
+
+    private fun serviceLogToArray(entries: List<ServiceLogEntry>): JSONArray {
+        val arr = JSONArray()
+        for (entry in entries) {
+            val obj = JSONObject()
+            obj.put("id", entry.id)
+            obj.put("epochDay", entry.epochDay)
+            obj.put("odometerKm", entry.odometerKm)
+            obj.put("title", entry.title)
+            entry.costEur?.let { obj.put("costEur", it) }
+            if (entry.workshop.isNotEmpty()) obj.put("workshop", entry.workshop)
+            if (entry.note.isNotEmpty()) obj.put("note", entry.note)
+            arr.put(obj)
+        }
+        return arr
+    }
+
+    private fun arrayToServiceLog(arr: JSONArray): List<ServiceLogEntry> {
+        val result = ArrayList<ServiceLogEntry>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            result.add(
+                ServiceLogEntry(
+                    id = obj.getString("id"),
+                    epochDay = obj.getLong("epochDay"),
+                    odometerKm = obj.getDouble("odometerKm"),
+                    title = obj.getString("title"),
+                    costEur = optNullableDouble(obj, "costEur"),
+                    workshop = obj.optString("workshop", ""),
+                    note = obj.optString("note", "")
+                )
+            )
+        }
+        return result
+    }
+
+    private fun tripsToArray(trips: List<TripRecord>): JSONArray {
+        val arr = JSONArray()
+        for (trip in trips) {
+            val obj = JSONObject()
+            obj.put("id", trip.id)
+            obj.put("startTimeMs", trip.startTimeMs)
+            obj.put("endTimeMs", trip.endTimeMs)
+            obj.put("distanceKm", trip.distanceKm)
+            obj.put("source", trip.source)
+            if (trip.maxSpeedKmh > 0.0) obj.put("maxSpeedKmh", trip.maxSpeedKmh)
+            if (trip.speedLowKm > 0.0) obj.put("speedLowKm", trip.speedLowKm)
+            if (trip.speedMidKm > 0.0) obj.put("speedMidKm", trip.speedMidKm)
+            if (trip.speedHighKm > 0.0) obj.put("speedHighKm", trip.speedHighKm)
+            if (trip.movingSeconds > 0L) obj.put("movingSeconds", trip.movingSeconds)
+            arr.put(obj)
+        }
+        return arr
+    }
+
+    private fun arrayToTrips(arr: JSONArray): List<TripRecord> {
+        val result = ArrayList<TripRecord>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            result.add(
+                TripRecord(
+                    id = obj.getString("id"),
+                    startTimeMs = obj.getLong("startTimeMs"),
+                    endTimeMs = obj.getLong("endTimeMs"),
+                    distanceKm = obj.getDouble("distanceKm"),
+                    source = obj.optString("source", "bluetooth"),
+                    maxSpeedKmh = obj.optDouble("maxSpeedKmh", 0.0).coerceAtLeast(0.0),
+                    speedLowKm = obj.optDouble("speedLowKm", 0.0).coerceAtLeast(0.0),
+                    speedMidKm = obj.optDouble("speedMidKm", 0.0).coerceAtLeast(0.0),
+                    speedHighKm = obj.optDouble("speedHighKm", 0.0).coerceAtLeast(0.0),
+                    movingSeconds = obj.optLong("movingSeconds", 0L).coerceAtLeast(0L)
+                )
+            )
+        }
+        return result
+    }
+
+    private fun parkingToObject(spot: ParkingSpot): JSONObject {
+        return JSONObject().apply {
+            put("latitude", spot.latitude)
+            put("longitude", spot.longitude)
+            put("timestampMs", spot.timestampMs)
+            spot.accuracyM?.let { put("accuracyM", it.toDouble()) }
+        }
+    }
+
+    private fun objectToParking(obj: JSONObject): ParkingSpot {
+        return ParkingSpot(
+            latitude = obj.getDouble("latitude"),
+            longitude = obj.getDouble("longitude"),
+            timestampMs = obj.getLong("timestampMs"),
+            accuracyM = optNullableDouble(obj, "accuracyM")?.toFloat()
+        )
+    }
+
+    private fun oilStateToObject(state: OilCheckState): JSONObject {
+        val topArr = JSONArray()
+        for (top in state.topUps) {
+            val t = JSONObject()
+            t.put("id", top.id)
+            t.put("epochDay", top.epochDay)
+            t.put("odometerKm", top.odometerKm)
+            t.put("liters", top.liters)
+            if (top.note.isNotEmpty()) t.put("note", top.note)
+            topArr.put(t)
+        }
+        return JSONObject().apply {
+            put("intervalKm", state.intervalKm)
+            state.lastCheckKm?.let { put("lastCheckKm", it) }
+            state.lastCheckEpochDay?.let { put("lastCheckEpochDay", it) }
+            state.notifiedCycleKey?.let { put("notifiedCycleKey", it) }
+            put("topUps", topArr)
+        }
+    }
+
+    private fun objectToOilState(obj: JSONObject): OilCheckState {
+        val topUps = ArrayList<OilTopUp>()
+        if (obj.has("topUps") && !obj.isNull("topUps")) {
+            val arr = obj.getJSONArray("topUps")
+            for (i in 0 until arr.length()) {
+                val t = arr.getJSONObject(i)
+                topUps.add(
+                    OilTopUp(
+                        id = t.getString("id"),
+                        epochDay = t.getLong("epochDay"),
+                        odometerKm = t.getDouble("odometerKm"),
+                        liters = t.getDouble("liters"),
+                        note = t.optString("note", "")
+                    )
+                )
+            }
+        }
+        return OilCheckState(
+            intervalKm = obj.optInt("intervalKm", 1500).coerceAtLeast(100),
+            lastCheckKm = optNullableDouble(obj, "lastCheckKm"),
+            lastCheckEpochDay = optNullableLong(obj, "lastCheckEpochDay"),
+            notifiedCycleKey = optNullableString(obj, "notifiedCycleKey"),
+            topUps = topUps
+        )
+    }
+
+    private fun tireBatteryToObject(state: TireBatteryState): JSONObject {
+        return JSONObject().apply {
+            state.tireInstallKm?.let { put("tireInstallKm", it) }
+            state.tireInstallEpochDay?.let { put("tireInstallEpochDay", it) }
+            state.tireLastRotationKm?.let { put("tireLastRotationKm", it) }
+            if (state.tireNote.isNotEmpty()) put("tireNote", state.tireNote)
+            state.tireNotifiedCycleKey?.let { put("tireNotifiedCycleKey", it) }
+            state.batteryInstallEpochDay?.let { put("batteryInstallEpochDay", it) }
+            if (state.batteryNote.isNotEmpty()) put("batteryNote", state.batteryNote)
+            state.batteryNotifiedCycleKey?.let { put("batteryNotifiedCycleKey", it) }
+            put("tireReplacementIntervalKm", state.tireReplacementIntervalKm)
+            put("tireReplacementWarnKm", state.tireReplacementWarnKm)
+            put("tireReplacementMaxYears", state.tireReplacementMaxYears)
+            put("tireReplacementNotifyEnabled", state.tireReplacementNotifyEnabled)
+            state.tireReplaceNotifiedSoonKey?.let { put("tireReplaceNotifiedSoonKey", it) }
+            state.tireReplaceNotifiedOverdueKey?.let { put("tireReplaceNotifiedOverdueKey", it) }
+        }
+    }
+
+    private fun objectToTireBattery(obj: JSONObject): TireBatteryState {
+        val interval = obj.optInt("tireReplacementIntervalKm", 50_000).coerceIn(5_000, 200_000)
+        val warn = obj.optInt("tireReplacementWarnKm", 5_000).coerceIn(500, (interval - 1).coerceAtLeast(500))
+        val maxYears = obj.optInt("tireReplacementMaxYears", 5).coerceIn(2, 10)
+        return TireBatteryState(
+            tireInstallKm = optNullableDouble(obj, "tireInstallKm"),
+            tireInstallEpochDay = optNullableLong(obj, "tireInstallEpochDay"),
+            tireLastRotationKm = optNullableDouble(obj, "tireLastRotationKm"),
+            tireNote = obj.optString("tireNote", ""),
+            tireNotifiedCycleKey = optNullableString(obj, "tireNotifiedCycleKey"),
+            batteryInstallEpochDay = optNullableLong(obj, "batteryInstallEpochDay"),
+            batteryNote = obj.optString("batteryNote", ""),
+            batteryNotifiedCycleKey = optNullableString(obj, "batteryNotifiedCycleKey"),
+            tireReplacementIntervalKm = interval,
+            tireReplacementWarnKm = warn,
+            tireReplacementMaxYears = maxYears,
+            tireReplacementNotifyEnabled = obj.optBoolean("tireReplacementNotifyEnabled", true),
+            tireReplaceNotifiedSoonKey = optNullableString(obj, "tireReplaceNotifiedSoonKey"),
+            tireReplaceNotifiedOverdueKey = optNullableString(obj, "tireReplaceNotifiedOverdueKey")
+        )
+    }
+
+    private fun lpgTankToObject(state: LpgTankState): JSONObject {
+        return JSONObject().apply {
+            put("enabled", state.enabled)
+            put("rangeKm", state.rangeKm)
+            put("warnBeforeKm", state.warnBeforeKm)
+            state.lastFillKm?.let { put("lastFillKm", it) }
+            state.lastFillEpochDay?.let { put("lastFillEpochDay", it) }
+            state.notifiedSoonCycleKey?.let { put("notifiedSoonCycleKey", it) }
+            state.notifiedEmptyCycleKey?.let { put("notifiedEmptyCycleKey", it) }
+        }
+    }
+
+    private fun objectToLpgTank(obj: JSONObject): LpgTankState {
+        val range = obj.optInt("rangeKm", 400).coerceAtLeast(50)
+        val warn = obj.optInt("warnBeforeKm", 60).coerceIn(1, (range - 1).coerceAtLeast(1))
+        return LpgTankState(
+            enabled = obj.optBoolean("enabled", true),
+            rangeKm = range,
+            warnBeforeKm = warn,
+            lastFillKm = optNullableDouble(obj, "lastFillKm"),
+            lastFillEpochDay = optNullableLong(obj, "lastFillEpochDay"),
+            notifiedSoonCycleKey = optNullableString(obj, "notifiedSoonCycleKey"),
+            notifiedEmptyCycleKey = optNullableString(obj, "notifiedEmptyCycleKey")
+        )
+    }
+
+    fun encodeVehicleProfile(profile: VehicleProfile): String = vehicleProfileToObject(profile).toString()
+
+    fun decodeVehicleProfile(raw: String?): VehicleProfile {
+        if (raw.isNullOrBlank()) return VehicleProfile()
+        return try {
+            objectToVehicleProfile(JSONObject(raw))
+        } catch (_: Exception) {
+            VehicleProfile()
+        }
+    }
+
+    fun encodeAppearance(appearance: AppAppearance): String = appearanceToObject(appearance).toString()
+
+    fun decodeAppearance(raw: String?): AppAppearance {
+        if (raw.isNullOrBlank()) return AppAppearance()
+        return try {
+            objectToAppearance(JSONObject(raw))
+        } catch (_: Exception) {
+            AppAppearance()
+        }
+    }
+
+    private fun vehicleProfileToObject(profile: VehicleProfile): JSONObject {
+        return JSONObject().apply {
+            put("displayName", profile.displayName)
+            put("modelSpec", profile.modelSpec)
+            put("year", profile.year)
+            put("engine", profile.engine)
+            put("fuel", profile.fuel)
+            put("oilSpec", profile.oilSpec)
+            put("licensePlate", profile.licensePlate)
+            put("vin", profile.vin)
+            put("notes", profile.notes)
+        }
+    }
+
+    private fun objectToVehicleProfile(obj: JSONObject): VehicleProfile {
+        val d = VehicleProfile()
+        fun strOrDefault(key: String, fallback: String): String =
+            if (obj.has(key) && !obj.isNull(key)) obj.getString(key) else fallback
+
+        return VehicleProfile(
+            displayName = strOrDefault("displayName", d.displayName).trim().ifBlank { d.displayName },
+            modelSpec = strOrDefault("modelSpec", d.modelSpec),
+            year = strOrDefault("year", d.year),
+            engine = strOrDefault("engine", d.engine),
+            fuel = strOrDefault("fuel", d.fuel),
+            oilSpec = strOrDefault("oilSpec", d.oilSpec),
+            licensePlate = strOrDefault("licensePlate", d.licensePlate),
+            vin = strOrDefault("vin", d.vin),
+            notes = strOrDefault("notes", d.notes)
+        )
+    }
+
+    private fun appearanceToObject(appearance: AppAppearance): JSONObject {
+        return JSONObject().apply {
+            put("themeMode", appearance.themeMode.key)
+            put("accentPreset", appearance.accentPreset.key)
+            appearance.customAccentHex?.let { put("customAccentHex", it) }
+            put("surfaceStyle", appearance.surfaceStyle.key)
+        }
+    }
+
+    private fun objectToAppearance(obj: JSONObject): AppAppearance {
+        return AppAppearance(
+            themeMode = ThemeModePref.fromKey(optNullableString(obj, "themeMode")),
+            accentPreset = AccentPreset.fromKey(optNullableString(obj, "accentPreset")),
+            customAccentHex = optNullableString(obj, "customAccentHex")?.takeIf { it.isNotBlank() },
+            surfaceStyle = SurfaceStylePref.fromKey(optNullableString(obj, "surfaceStyle"))
+        )
+    }
+
+    private fun optNullableInt(obj: JSONObject, key: String): Int? =
+        if (obj.has(key) && !obj.isNull(key)) obj.getInt(key) else null
+
+    private fun optNullableLong(obj: JSONObject, key: String): Long? =
+        if (obj.has(key) && !obj.isNull(key)) obj.getLong(key) else null
+
+    private fun optNullableDouble(obj: JSONObject, key: String): Double? =
+        if (obj.has(key) && !obj.isNull(key)) obj.getDouble(key) else null
+
+    private fun optNullableString(obj: JSONObject, key: String): String? =
+        if (obj.has(key) && !obj.isNull(key)) obj.getString(key) else null
+}
