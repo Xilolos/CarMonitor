@@ -33,6 +33,7 @@ class NavCarView(context: Context) : View(context) {
     private var palette: ThemePalette = UiTheme.palette(context)
     private var tabCount: Int = 4
     private var targetTab: Int = 0
+    private var tripDirection: Int = 0 // +1 = going right, -1 = reversing left, 0 = stopped
     private var leftPadPx: Float = 0f
     private var rightPadPx: Float = 0f
 
@@ -108,7 +109,8 @@ class NavCarView(context: Context) : View(context) {
 
     fun driveToTab(index: Int, animate: Boolean) {
         val clamped = index.coerceIn(0, tabCount - 1)
-        val changed = clamped != targetTab
+        val prevTab = targetTab
+        val changed = clamped != prevTab
         targetTab = clamped
 
         if (width <= 0) {
@@ -121,6 +123,7 @@ class NavCarView(context: Context) : View(context) {
 
         if (!initializedPos || !animate || !AppMotion.animationsEnabled(context)) {
             initializedPos = true
+            tripDirection = 0
             carX = newTargetX
             vx = 0f
             ax = 0f
@@ -143,7 +146,13 @@ class NavCarView(context: Context) : View(context) {
         val dx = targetX - carX
         if (changed && abs(dx) > dp(2f)) {
             // Cartoony launch impulse: wheelie back when accelerating forward, nose dip when reversing
-            val forward = dx > 0f
+            val forward = clamped > prevTab
+            tripDirection = if (forward) 1 else -1
+            if (forward) {
+                reverseGlow = 0f
+            } else {
+                headlightGlow = 0f
+            }
             pitchVel += if (forward) -165f else 145f
             squashX = 0.88f
             squashY = 1.13f
@@ -267,10 +276,10 @@ class NavCarView(context: Context) : View(context) {
         squashX += (targetSquashX - squashX) * lerpS
         squashY += (targetSquashY - squashY) * lerpS
 
-        // Lights: WHITE reverse lights when moving backward (left)!
-        val isReversing = vx < -dp(18f) || (disp < -dp(10f) && vx <= dp(10f))
+        // Lights: WHITE reverse lights ONLY when navigating to a tab to the left!
+        val isReversing = tripDirection < 0 && (abs(disp) > dp(6f) || vx < -dp(18f))
         val isBraking = (vx * ax < -dp(280f) * dp(10f)) && speed > dp(45f)
-        val isDrivingForward = vx > dp(24f)
+        val isDrivingForward = tripDirection > 0 && (abs(disp) > dp(6f) || vx > dp(24f))
 
         val revTarget = if (isReversing) 1f else 0f
         val brkTarget = if (isBraking) 1f else 0f
@@ -343,6 +352,7 @@ class NavCarView(context: Context) : View(context) {
             puffs.isEmpty()
 
         if (settled) {
+            tripDirection = 0
             carX = targetX
             vx = 0f
             ax = 0f
@@ -485,8 +495,8 @@ class NavCarView(context: Context) : View(context) {
         canvas.rotate(pitchDeg)
 
         val bodyColor = palette.accent
-        val bodyShade = UiTheme.blendColor(bodyColor, 0xFF000000.toInt(), 0.24f)
-        val bodyHi = UiTheme.brightenColor(bodyColor, 0.35f)
+        val bodyShade = UiTheme.blendColor(bodyColor, 0xFF000000.toInt(), 0.20f)
+        val bodyHi = UiTheme.brightenColor(bodyColor, 0.22f)
         val outlineColor = if (palette.isDark) 0xFF0B0D12.toInt() else 0xFF1F2430.toInt()
 
         // Cute tiny roof antenna
@@ -513,12 +523,14 @@ class NavCarView(context: Context) : View(context) {
         bodyPath.lineTo(-dp(19.5f), dp(1.5f))
         bodyPath.close()
 
-        fillPaint.shader = LinearGradient(
-            0f, -dp(14f), 0f, dp(2f),
-            bodyHi, bodyColor, Shader.TileMode.CLAMP
-        )
-        canvas.drawPath(bodyPath, fillPaint)
         fillPaint.shader = null
+        fillPaint.color = bodyColor
+        canvas.drawPath(bodyPath, fillPaint)
+
+        // Subtle roof sheen line so the paint keeps the exact user accent color
+        strokePaint.color = 0x55FFFFFF
+        strokePaint.strokeWidth = dp(1.1f)
+        canvas.drawLine(-dp(9.5f), -dp(12.6f), -dp(0.8f), -dp(12.6f), strokePaint)
 
         // Lower body shadow stripe
         fillPaint.color = bodyShade

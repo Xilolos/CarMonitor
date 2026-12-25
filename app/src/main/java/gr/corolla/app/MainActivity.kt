@@ -1331,6 +1331,9 @@ class MainActivity : Activity(), TrackingState.Listener {
 
     private fun refreshAllUi() {
         maintenanceTabDirty = false
+        if (::navCarView.isInitialized) {
+            navCarView.setPalette(palette)
+        }
         renderVehicleHeader()
         renderOdometer()
         renderTrackingSnapshot(TrackingState.current)
