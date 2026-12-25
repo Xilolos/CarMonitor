@@ -49,6 +49,7 @@ class MainActivity : Activity(), TrackingState.Listener {
     private data class OemTabView(
         val container: LinearLayout,
         val indicator: View,
+        val icon: ImageView,
         val label: TextView
     )
 
@@ -65,21 +66,26 @@ class MainActivity : Activity(), TrackingState.Listener {
 
     // Tab 1: Home
     private lateinit var headerTitleView: TextView
+    private lateinit var headerSubtitleView: TextView
     private lateinit var headerBadge: TextView
     private lateinit var alertsBanner: LinearLayout
     private lateinit var alertsBannerText: TextView
-    private lateinit var odometerValueView: TextView
+    private lateinit var odometerView: OdometerView
+    private lateinit var odometerStyleBtn: TextView
     private lateinit var odometerHintView: TextView
-    private lateinit var tripInfoView: TextView
+    private lateinit var nextServiceValueView: TextView
+    private lateinit var nextServiceSubView: TextView
+    private lateinit var quickParkingValueView: TextView
+    private lateinit var quickParkingSubView: TextView
+    private lateinit var quickParkingClearView: TextView
+    private lateinit var lpgCard: LinearLayout
     private lateinit var lpgStatusBadge: TextView
     private lateinit var lpgBarTrack: LinearLayout
     private lateinit var lpgBarFill: View
     private lateinit var lpgBarSpacer: View
     private lateinit var lpgDetailsView: TextView
-    private lateinit var parkingStatusView: TextView
-    private lateinit var parkingMapsBtn: Button
-    private lateinit var parkingClearBtn: Button
     private lateinit var btDeviceText: TextView
+    private lateinit var companionRow: LinearLayout
     private lateinit var companionStatusText: TextView
     private lateinit var autoTrackSwitch: Switch
     private lateinit var serviceStatusView: TextView
@@ -92,6 +98,11 @@ class MainActivity : Activity(), TrackingState.Listener {
     private lateinit var showPermissionsBtn: Button
 
     // Tab 2: Maintenance
+    private var serviceSubTab = 0
+    private lateinit var serviceScheduleSection: LinearLayout
+    private lateinit var serviceChecksSection: LinearLayout
+    private lateinit var serviceSummaryRow: TextView
+    private lateinit var oilCard: LinearLayout
     private lateinit var oilStatusBadge: TextView
     private lateinit var oilDetailsView: TextView
     private lateinit var tiresStatusBadge: TextView
@@ -102,6 +113,9 @@ class MainActivity : Activity(), TrackingState.Listener {
     private lateinit var maintenanceListContainer: LinearLayout
 
     // Tab 3: Trips
+    private var tripsSubTab = 0
+    private lateinit var tripsHistorySection: LinearLayout
+    private lateinit var tripsStatsSection: LinearLayout
     private var tripChartMode = 0
     private var selectedTripEpochDay: Long = LocalDate.now().toEpochDay()
     private var tripHistoryScope = 0
@@ -155,7 +169,13 @@ class MainActivity : Activity(), TrackingState.Listener {
     private lateinit var tripPeriodHighlightView: TextView
     private lateinit var cityTipBanner: TextView
 
-    // Tab 4: Book & Docs & Backup
+    // Tab 4: Book & Docs & Settings
+    private var bookSubTab = 0
+    private lateinit var bookDocsSection: LinearLayout
+    private lateinit var bookLogSection: LinearLayout
+    private lateinit var bookSettingsSection: LinearLayout
+    private lateinit var settingsVehicleSummary: TextView
+    private lateinit var settingsAppearanceSummary: TextView
     private lateinit var documentsListContainer: LinearLayout
     private lateinit var serviceCostSummaryView: TextView
     private lateinit var serviceLogContainer: LinearLayout
@@ -182,6 +202,9 @@ class MainActivity : Activity(), TrackingState.Listener {
         palette = UiTheme.palette(this, appearance)
         savedInstanceState?.let {
             val today = LocalDate.now().toEpochDay()
+            serviceSubTab = it.getInt(STATE_SERVICE_SUB_TAB, 0).coerceIn(0, 1)
+            tripsSubTab = it.getInt(STATE_TRIPS_SUB_TAB, 0).coerceIn(0, 1)
+            bookSubTab = it.getInt(STATE_BOOK_SUB_TAB, 0).coerceIn(0, 2)
             tripChartMode = it.getInt(STATE_TRIP_CHART_MODE, 0).coerceIn(0, 3)
             selectedTripEpochDay = it.getLong(STATE_TRIP_ANCHOR_DAY, today).coerceAtMost(today)
             tripHistoryScope = it.getInt(STATE_TRIP_HISTORY_SCOPE, 0).coerceIn(0, 1)
@@ -193,11 +216,27 @@ class MainActivity : Activity(), TrackingState.Listener {
         selectTab(restoredTab)
         refreshAllUi()
         handleAutoStartIntent(intent)
+        if (savedInstanceState == null && !prefs.isVehicleConfigured()) {
+            mainScroll.post {
+                if (!isFinishing && !isDestroyed) {
+                    AppDialogs.showVehicleSetupWizard(
+                        activity = this,
+                        p = palette,
+                        prefs = prefs,
+                        isFirstRun = true,
+                        onCompleted = { refreshAllUi() }
+                    )
+                }
+            }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt(STATE_CURRENT_TAB, currentTab)
+        outState.putInt(STATE_SERVICE_SUB_TAB, serviceSubTab)
+        outState.putInt(STATE_TRIPS_SUB_TAB, tripsSubTab)
+        outState.putInt(STATE_BOOK_SUB_TAB, bookSubTab)
         outState.putInt(STATE_TRIP_CHART_MODE, tripChartMode)
         outState.putLong(STATE_TRIP_ANCHOR_DAY, selectedTripEpochDay)
         outState.putInt(STATE_TRIP_HISTORY_SCOPE, tripHistoryScope)
@@ -451,7 +490,7 @@ class MainActivity : Activity(), TrackingState.Listener {
 
         val emblemIcon = ImageView(this).apply {
             setImageResource(R.drawable.ic_notification)
-            setColorFilter(palette.textPrimary)
+            setColorFilter(palette.accent)
             scaleType = ImageView.ScaleType.FIT_CENTER
             layoutParams = LinearLayout.LayoutParams(
                 UiTheme.dp(this@MainActivity, 26),
@@ -460,27 +499,41 @@ class MainActivity : Activity(), TrackingState.Listener {
                 marginEnd = UiTheme.dp(this@MainActivity, 10)
             }
         }
+        val titleStack = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val titleLine = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         headerTitleView = TextView(this).apply {
-            text = prefs.getVehicleProfile().displayName
+            text = prefs.getVehicleProfile().resolvedDisplayName()
             setTextColor(palette.headerText)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f)
             typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         }
         val chevron = TextView(this).apply {
             text = " ▾"
             setTextColor(palette.headerSubtext)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginStart = UiTheme.dp(this@MainActivity, 4)
-            }
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         }
+        titleLine.addView(headerTitleView)
+        titleLine.addView(chevron)
+        headerSubtitleView = TextView(this).apply {
+            text = prefs.getVehicleProfile().subtitleLine()
+            setTextColor(palette.headerSubtext)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        titleStack.addView(titleLine)
+        titleStack.addView(headerSubtitleView)
 
         vehicleTrigger.addView(emblemIcon)
-        vehicleTrigger.addView(headerTitleView)
-        vehicleTrigger.addView(chevron)
+        vehicleTrigger.addView(titleStack)
 
         headerBadge = UiTheme.createBadge(this, "Αναμονή", palette.unknownColor, palette.unknownSoftBg)
         header.addView(vehicleTrigger)
@@ -548,9 +601,14 @@ class MainActivity : Activity(), TrackingState.Listener {
             setBackgroundColor(palette.navBarBg)
         }
 
-        val labels = listOf("Όχημα", "Σέρβις", "Διαδρομές", "Φάκελος")
+        val tabDefs = listOf(
+            "Όχημα" to R.drawable.ic_tab_car,
+            "Σέρβις" to R.drawable.ic_tab_service,
+            "Διαδρομές" to R.drawable.ic_tab_trips,
+            "Φάκελος" to R.drawable.ic_tab_folder
+        )
         tabViews.clear()
-        labels.forEachIndexed { idx, label ->
+        tabDefs.forEachIndexed { idx, (label, iconRes) ->
             val container = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -564,7 +622,7 @@ class MainActivity : Activity(), TrackingState.Listener {
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     1f
                 ).apply {
-                    val m = UiTheme.dp(this@MainActivity, 3)
+                    val m = UiTheme.dp(this@MainActivity, 2)
                     marginStart = m
                     marginEnd = m
                 }
@@ -572,22 +630,33 @@ class MainActivity : Activity(), TrackingState.Listener {
             }
             val indicator = View(this).apply {
                 layoutParams = LinearLayout.LayoutParams(
-                    UiTheme.dp(this@MainActivity, 22),
-                    UiTheme.dp(this@MainActivity, 3)
+                    UiTheme.dp(this@MainActivity, 24),
+                    UiTheme.dp(this@MainActivity, 2)
                 ).apply {
-                    bottomMargin = UiTheme.dp(this@MainActivity, 5)
+                    bottomMargin = UiTheme.dp(this@MainActivity, 4)
+                }
+            }
+            val iconView = ImageView(this).apply {
+                setImageResource(iconRes)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    UiTheme.dp(this@MainActivity, 20),
+                    UiTheme.dp(this@MainActivity, 20)
+                ).apply {
+                    bottomMargin = UiTheme.dp(this@MainActivity, 2)
                 }
             }
             val textView = TextView(this).apply {
                 text = label
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 gravity = Gravity.CENTER
             }
             container.addView(indicator)
+            container.addView(iconView)
             container.addView(textView)
-            tabViews.add(OemTabView(container, indicator, textView))
+            tabViews.add(OemTabView(container, indicator, iconView, textView))
             bottomBar.addView(container)
         }
 
@@ -663,10 +732,12 @@ class MainActivity : Activity(), TrackingState.Listener {
             tab.container.setBackgroundColor(Color.TRANSPARENT)
             if (selected) {
                 tab.indicator.background = UiTheme.roundedRect(this, palette.accent, 2)
+                tab.icon.setColorFilter(palette.accent)
                 tab.label.setTextColor(palette.navSelectedText)
                 tab.label.typeface = Typeface.DEFAULT_BOLD
             } else {
                 tab.indicator.setBackgroundColor(Color.TRANSPARENT)
+                tab.icon.setColorFilter(palette.textSecondary)
                 tab.label.setTextColor(palette.textSecondary)
                 tab.label.typeface = Typeface.DEFAULT
             }
@@ -700,18 +771,11 @@ class MainActivity : Activity(), TrackingState.Listener {
         alertsBanner.addView(alertsBannerText)
         tab.addView(alertsBanner)
 
-        // Odometer Card (MyToyota Minimal Optitron Frame)
+        // Hero Realistic Odometer Card
         val odoCard = UiTheme.createCard(this, palette)
-
-        val odoDisplayBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = UiTheme.roundedRect(this@MainActivity, palette.odoPanelBg, 14, palette.odoPanelBorder, 1)
-            setPadding(
-                UiTheme.dp(this@MainActivity, 16),
-                UiTheme.dp(this@MainActivity, 14),
-                UiTheme.dp(this@MainActivity, 16),
-                UiTheme.dp(this@MainActivity, 14)
-            )
+        val odoTopRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -719,69 +783,179 @@ class MainActivity : Activity(), TrackingState.Listener {
                 bottomMargin = UiTheme.dp(this@MainActivity, 10)
             }
         }
-        val odoMicroHeader = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        odoMicroHeader.addView(View(this).apply {
-            background = UiTheme.roundedRect(this@MainActivity, palette.accent, 2)
-            layoutParams = LinearLayout.LayoutParams(
-                UiTheme.dp(this@MainActivity, 14),
-                UiTheme.dp(this@MainActivity, 3)
-            ).apply {
-                marginEnd = UiTheme.dp(this@MainActivity, 8)
-            }
-        })
-        odoMicroHeader.addView(TextView(this).apply {
-            text = "ΟΔΟΜΕΤΡΟ"
-            setTextColor(palette.odoPanelSubtext)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+        odoTopRow.addView(TextView(this).apply {
+            text = "ΟΔΟΜΕΤΡΟ ΟΧΗΜΑΤΟΣ"
+            setTextColor(palette.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.DEFAULT_BOLD
-            letterSpacing = 0.14f
+            letterSpacing = 0.08f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
-        odometerValueView = TextView(this).apply {
-            text = "0 km"
-            setTextColor(palette.odoPanelText)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 36f)
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            letterSpacing = 0.04f
-            setPadding(0, UiTheme.dp(this@MainActivity, 6), 0, UiTheme.dp(this@MainActivity, 2))
+        odometerStyleBtn = TextView(this).apply {
+            text = "${prefs.getAppAppearance().odometerStyle.label} ▾"
+            setTextColor(palette.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            isClickable = true
+            isFocusable = true
+            background = UiTheme.rippleBg(this@MainActivity, palette.secondaryBtnBg, 10, palette.cardBorder)
+            setPadding(UiTheme.dp(this@MainActivity, 10), UiTheme.dp(this@MainActivity, 5), UiTheme.dp(this@MainActivity, 10), UiTheme.dp(this@MainActivity, 5))
+            setOnClickListener {
+                AppDialogs.showOdometerStylePickerDialog(this@MainActivity, palette, prefs) {
+                    renderOdometer()
+                    renderBookSettingsSummary()
+                }
+            }
         }
-        tripInfoView = TextView(this).apply {
-            setTextColor(0xFF4ADE80.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.MONOSPACE
-            visibility = View.GONE
-            setPadding(0, UiTheme.dp(this@MainActivity, 4), 0, 0)
+        odoTopRow.addView(odometerStyleBtn)
+
+        odometerView = OdometerView(this).apply {
+            setVisuals(prefs.getAppAppearance().odometerStyle, palette)
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                UiTheme.dp(this@MainActivity, 124)
+            )
+            setOnClickListener {
+                AppDialogs.showEditOdometerDialog(this@MainActivity, palette, prefs) { refreshAllUi() }
+            }
         }
-        odoDisplayBox.addView(odoMicroHeader)
-        odoDisplayBox.addView(odometerValueView)
-        odoDisplayBox.addView(tripInfoView)
 
         odometerHintView = TextView(this).apply {
-            text = "Ορίστε τα πραγματικά χιλιόμετρα από το καντράν του αυτοκινήτου."
+            text = "Πατήστε το οδόμετρο για να ορίσετε τα πραγματικά km του οχήματος."
             setTextColor(palette.soonColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setPadding(0, 0, 0, UiTheme.dp(this@MainActivity, 6))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(0, UiTheme.dp(this@MainActivity, 8), 0, 0)
         }
-        val editOdoBtn = UiTheme.createButton(this, palette, "Ενημέρωση", primary = true).apply {
+        val editOdoBtn = UiTheme.createButton(this, palette, "Ενημέρωση χιλιομέτρων", primary = true).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = UiTheme.dp(this@MainActivity, 4)
+                topMargin = UiTheme.dp(this@MainActivity, 10)
             }
             setOnClickListener {
                 AppDialogs.showEditOdometerDialog(this@MainActivity, palette, prefs) { refreshAllUi() }
             }
         }
-        odoCard.addView(odoDisplayBox)
+        odoCard.addView(odoTopRow)
+        odoCard.addView(odometerView)
         odoCard.addView(odometerHintView)
         odoCard.addView(editOdoBtn)
         tab.addView(odoCard)
 
-        // LPG Tank Range Card
-        val lpgCard = UiTheme.createCard(this, palette)
+        // Quick Glance 2-up Row (Next Service + Parking)
+        val glanceRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = UiTheme.dp(this@MainActivity, 12)
+            }
+        }
+
+        val nextServiceTile = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            isClickable = true
+            isFocusable = true
+            background = UiTheme.rippleBg(this@MainActivity, palette.cardBg, 16, palette.cardBorder)
+            val pad = UiTheme.dp(this@MainActivity, 14)
+            setPadding(pad, pad, pad, pad)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                marginEnd = UiTheme.dp(this@MainActivity, 6)
+            }
+            setOnClickListener { selectTab(1) }
+        }
+        nextServiceTile.addView(TextView(this).apply {
+            text = "ΕΠΟΜΕΝΟ ΣΕΡΒΙΣ"
+            setTextColor(palette.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.08f
+        })
+        nextServiceValueView = TextView(this).apply {
+            text = "Όλα εντάξει"
+            setTextColor(palette.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, UiTheme.dp(this@MainActivity, 5), 0, 0)
+        }
+        nextServiceSubView = TextView(this).apply {
+            setTextColor(palette.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, UiTheme.dp(this@MainActivity, 3), 0, 0)
+        }
+        nextServiceTile.addView(nextServiceValueView)
+        nextServiceTile.addView(nextServiceSubView)
+
+        val parkingTile = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            isClickable = true
+            isFocusable = true
+            background = UiTheme.rippleBg(this@MainActivity, palette.cardBg, 16, palette.cardBorder)
+            val pad = UiTheme.dp(this@MainActivity, 14)
+            setPadding(pad, pad, pad, pad)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                marginStart = UiTheme.dp(this@MainActivity, 6)
+            }
+            setOnClickListener { openParkingInMaps() }
+        }
+        val parkHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        parkHeader.addView(TextView(this).apply {
+            text = "ΣΤΑΘΜΕΥΣΗ"
+            setTextColor(palette.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.08f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        quickParkingClearView = TextView(this).apply {
+            text = "✕"
+            setTextColor(palette.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(UiTheme.dp(this@MainActivity, 6), 0, 0, 0)
+            visibility = View.GONE
+            setOnClickListener {
+                prefs.setParkingSpot(null)
+                renderParkingCard()
+            }
+        }
+        parkHeader.addView(quickParkingClearView)
+        quickParkingValueView = TextView(this).apply {
+            text = "Χωρίς θέση"
+            setTextColor(palette.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, UiTheme.dp(this@MainActivity, 5), 0, 0)
+        }
+        quickParkingSubView = TextView(this).apply {
+            setTextColor(palette.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, UiTheme.dp(this@MainActivity, 3), 0, 0)
+        }
+        parkingTile.addView(parkHeader)
+        parkingTile.addView(quickParkingValueView)
+        parkingTile.addView(quickParkingSubView)
+
+        glanceRow.addView(nextServiceTile)
+        glanceRow.addView(parkingTile)
+        tab.addView(glanceRow)
+
+        // Conditional LPG Tank Range Card (hidden for non-LPG vehicles)
+        lpgCard = UiTheme.createCard(this, palette)
         val lpgTop = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -847,72 +1021,57 @@ class MainActivity : Activity(), TrackingState.Listener {
         lpgCard.addView(lpgBtns)
         tab.addView(lpgCard)
 
-        // Parking Card ("Πού πάρκαρα;")
-        val parkCard = UiTheme.createCard(this, palette)
-        parkCard.addView(TextView(this).apply {
-            text = "Πού πάρκαρα;"
-            setTextColor(palette.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-            typeface = Typeface.DEFAULT_BOLD
-        })
-        parkingStatusView = TextView(this).apply {
-            setTextColor(palette.textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            setPadding(0, UiTheme.dp(this@MainActivity, 6), 0, UiTheme.dp(this@MainActivity, 10))
-        }
-        val parkBtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        parkingMapsBtn = UiTheme.createButton(this, palette, "Άνοιγμα στους Χάρτες", primary = true).apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = UiTheme.dp(this@MainActivity, 8)
-            }
-            setOnClickListener { openParkingInMaps() }
-        }
-        parkingClearBtn = UiTheme.createButton(this, palette, "Εκκαθάριση").apply {
-            setOnClickListener {
-                prefs.setParkingSpot(null)
-                renderParkingCard()
-            }
-        }
-        parkBtnRow.addView(parkingMapsBtn)
-        parkBtnRow.addView(parkingClearBtn)
-        parkCard.addView(parkingStatusView)
-        parkCard.addView(parkBtnRow)
-        tab.addView(parkCard)
-
         // Tracking Card
         val trackCard = UiTheme.createCard(this, palette)
         trackCard.addView(TextView(this).apply {
-            text = "Αυτόματη καταγραφή"
+            text = "Καταγραφή διαδρομής"
             setTextColor(palette.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             typeface = Typeface.DEFAULT_BOLD
         })
-        btDeviceText = TextView(this).apply {
+        serviceStatusView = TextView(this).apply {
             setTextColor(palette.textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setPadding(0, UiTheme.dp(this@MainActivity, 6), 0, UiTheme.dp(this@MainActivity, 10))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(0, UiTheme.dp(this@MainActivity, 4), 0, UiTheme.dp(this@MainActivity, 10))
         }
-        val pickBtBtn = UiTheme.createButton(this, palette, "Επιλογή συσκευής Bluetooth").apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
+        trackCard.addView(serviceStatusView)
+
+        val btRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UiTheme.roundedRect(this@MainActivity, palette.bg, 10, palette.cardBorder, 1)
+            setPadding(UiTheme.dp(this@MainActivity, 12), UiTheme.dp(this@MainActivity, 8), UiTheme.dp(this@MainActivity, 8), UiTheme.dp(this@MainActivity, 8))
+        }
+        btDeviceText = TextView(this).apply {
+            setTextColor(palette.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = UiTheme.dp(this@MainActivity, 8)
+            }
+        }
+        val pickBtBtn = UiTheme.createButton(this, palette, "Επιλογή").apply {
+            minHeight = UiTheme.dp(this@MainActivity, 36)
+            minimumHeight = UiTheme.dp(this@MainActivity, 36)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             setOnClickListener { onPickBluetoothClicked() }
         }
-        trackCard.addView(btDeviceText)
-        trackCard.addView(pickBtBtn)
+        btRow.addView(btDeviceText)
+        btRow.addView(pickBtBtn)
+        trackCard.addView(btRow)
 
-        val companionRow = LinearLayout(this).apply {
+        companionRow = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = if (CompanionHelper.isSupported(this@MainActivity)) View.VISIBLE else View.GONE
-            setPadding(0, UiTheme.dp(this@MainActivity, 10), 0, 0)
+            visibility = View.GONE
+            setPadding(0, UiTheme.dp(this@MainActivity, 8), 0, 0)
         }
         companionStatusText = TextView(this).apply {
             setTextColor(palette.textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setPadding(0, 0, 0, UiTheme.dp(this@MainActivity, 6))
         }
-        val associateBtn = UiTheme.createButton(this, palette, "Αυτόματη αναγνώριση συσκευής (αξιόπιστο ξύπνημα)").apply {
+        val associateBtn = UiTheme.createButton(this, palette, "Σύζευξη αξιόπιστου ξυπνήματος").apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -926,12 +1085,12 @@ class MainActivity : Activity(), TrackingState.Listener {
         val switchRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, UiTheme.dp(this@MainActivity, 12), 0, UiTheme.dp(this@MainActivity, 4))
+            setPadding(0, UiTheme.dp(this@MainActivity, 12), 0, UiTheme.dp(this@MainActivity, 10))
         }
         switchRow.addView(TextView(this).apply {
-            text = "Αυτόματο ξύπνημα με Bluetooth"
+            text = "Αυτόματη έναρξη με Bluetooth"
             setTextColor(palette.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         autoTrackSwitch = Switch(this).apply {
@@ -943,22 +1102,8 @@ class MainActivity : Activity(), TrackingState.Listener {
         switchRow.addView(autoTrackSwitch)
         trackCard.addView(switchRow)
 
-        trackCard.addView(TextView(this).apply {
-            text = "Κοιμάται εκτός αυτοκινήτου (0% μπαταρία) και ξεκινά αυτόματα μόλις συνδεθεί το Bluetooth."
-            setTextColor(palette.textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            setPadding(0, 0, 0, UiTheme.dp(this@MainActivity, 8))
-        })
-
-        serviceStatusView = TextView(this).apply {
-            setTextColor(palette.textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setPadding(0, 0, 0, UiTheme.dp(this@MainActivity, 10))
-        }
-        trackCard.addView(serviceStatusView)
-
         val manualRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val startNowBtn = UiTheme.createButton(this, palette, "Έναρξη τώρα", primary = true).apply {
+        val startNowBtn = UiTheme.createButton(this, palette, "Έναρξη", primary = true).apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = UiTheme.dp(this@MainActivity, 8)
             }
@@ -1067,8 +1212,29 @@ class MainActivity : Activity(), TrackingState.Listener {
     private fun buildMaintenanceTab(): LinearLayout {
         val tab = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        // Oil Level Check Card (4ZZ-FE)
-        val oilCard = UiTheme.createCard(this, palette)
+        val (maintSeg, _) = UiTheme.createSegmentedControl(
+            context = this,
+            p = palette,
+            labels = listOf("Πρόγραμμα", "Έλεγχοι"),
+            initialIndex = serviceSubTab
+        ) { idx ->
+            serviceSubTab = idx
+            serviceScheduleSection.visibility = if (idx == 0) View.VISIBLE else View.GONE
+            serviceChecksSection.visibility = if (idx == 1) View.VISIBLE else View.GONE
+        }
+        tab.addView(maintSeg)
+
+        serviceScheduleSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (serviceSubTab == 0) View.VISIBLE else View.GONE
+        }
+        serviceChecksSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (serviceSubTab == 1) View.VISIBLE else View.GONE
+        }
+
+        // Oil Level Check Card (hidden automatically for EVs)
+        oilCard = UiTheme.createCard(this, palette)
         val oilTop = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1122,7 +1288,7 @@ class MainActivity : Activity(), TrackingState.Listener {
         oilCard.addView(oilTop)
         oilCard.addView(oilDetailsView)
         oilCard.addView(oilBtnRow)
-        tab.addView(oilCard)
+        serviceChecksSection.addView(oilCard)
 
         // Tires Card
         val tiresCard = UiTheme.createCard(this, palette)
@@ -1184,7 +1350,7 @@ class MainActivity : Activity(), TrackingState.Listener {
         tiresCard.addView(tiresDetailsView)
         tiresCard.addView(tiresBtnsRow1)
         tiresCard.addView(tiresSettingsBtn)
-        tab.addView(tiresCard)
+        serviceChecksSection.addView(tiresCard)
 
         // 12V Battery Card
         val batteryCard = UiTheme.createCard(this, palette)
@@ -1240,7 +1406,7 @@ class MainActivity : Activity(), TrackingState.Listener {
         batteryCard.addView(batteryTop)
         batteryCard.addView(batteryDetailsView)
         batteryCard.addView(batteryBtns)
-        tab.addView(batteryCard)
+        serviceChecksSection.addView(batteryCard)
 
         // Periodic Maintenance Items Card
         val maintCard = UiTheme.createCard(this, palette)
@@ -1251,56 +1417,68 @@ class MainActivity : Activity(), TrackingState.Listener {
         topRow.addView(TextView(this).apply {
             text = "Πρόγραμμα σέρβις"
             setTextColor(palette.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
             typeface = Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
-        topRow.addView(UiTheme.createButton(this, palette, "+ Προσθήκη", primary = true).apply {
+        topRow.addView(UiTheme.createButton(this, palette, "+ Νέο", primary = true).apply {
+            minHeight = UiTheme.dp(this@MainActivity, 36)
+            minimumHeight = UiTheme.dp(this@MainActivity, 36)
             setOnClickListener {
                 AppDialogs.showItemEditorDialog(this@MainActivity, palette, prefs, null) { refreshAllUi() }
             }
         })
 
+        serviceSummaryRow = TextView(this).apply {
+            setTextColor(palette.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(0, UiTheme.dp(this@MainActivity, 6), 0, UiTheme.dp(this@MainActivity, 6))
+        }
+
         val leadRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, UiTheme.dp(this@MainActivity, 10), 0, UiTheme.dp(this@MainActivity, 4))
+            setPadding(0, UiTheme.dp(this@MainActivity, 4), 0, UiTheme.dp(this@MainActivity, 4))
         }
         globalLeadView = TextView(this).apply {
             setTextColor(palette.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         leadRow.addView(globalLeadView)
-        leadRow.addView(UiTheme.createButton(this, palette, "Αλλαγή").apply {
+        leadRow.addView(UiTheme.createButton(this, palette, "Όριο").apply {
+            minHeight = UiTheme.dp(this@MainActivity, 34)
+            minimumHeight = UiTheme.dp(this@MainActivity, 34)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = UiTheme.dp(this@MainActivity, 6)
+            }
             setOnClickListener {
                 AppDialogs.showGlobalLeadDialog(this@MainActivity, palette, prefs) { refreshAllUi() }
             }
         })
-
-        val noteRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, UiTheme.dp(this@MainActivity, 4), 0, UiTheme.dp(this@MainActivity, 10))
-        }
-        noteRow.addView(TextView(this).apply {
-            text = "Εργοστασιακό πρόγραμμα συντήρησης"
-            setTextColor(palette.textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = UiTheme.dp(this@MainActivity, 8)
-            }
-        })
-        noteRow.addView(UiTheme.createButton(this, palette, "Επαναφορά").apply {
+        leadRow.addView(UiTheme.createButton(this, palette, "Πρότυπο").apply {
+            minHeight = UiTheme.dp(this@MainActivity, 34)
+            minimumHeight = UiTheme.dp(this@MainActivity, 34)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setOnClickListener { confirmResetDefaults() }
         })
 
-        maintenanceListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        maintenanceListContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, UiTheme.dp(this@MainActivity, 8), 0, 0)
+        }
         maintCard.addView(topRow)
+        maintCard.addView(serviceSummaryRow)
         maintCard.addView(leadRow)
-        maintCard.addView(noteRow)
         maintCard.addView(maintenanceListContainer)
-        tab.addView(maintCard)
+        serviceScheduleSection.addView(maintCard)
+
+        tab.addView(serviceScheduleSection)
+        tab.addView(serviceChecksSection)
         return tab
     }
 
@@ -1493,6 +1671,27 @@ class MainActivity : Activity(), TrackingState.Listener {
         chartCard.addView(tripChartView)
         tab.addView(chartCard)
 
+        val (tripsSeg, _) = UiTheme.createSegmentedControl(
+            context = this,
+            p = palette,
+            labels = listOf("Ιστορικό", "Στατιστικά"),
+            initialIndex = tripsSubTab
+        ) { idx ->
+            tripsSubTab = idx
+            tripsHistorySection.visibility = if (idx == 0) View.VISIBLE else View.GONE
+            tripsStatsSection.visibility = if (idx == 1) View.VISIBLE else View.GONE
+        }
+        tab.addView(tripsSeg)
+
+        tripsHistorySection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (tripsSubTab == 0) View.VISIBLE else View.GONE
+        }
+        tripsStatsSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (tripsSubTab == 1) View.VISIBLE else View.GONE
+        }
+
         // Card 2: Selected Period Analysis (Speeds & Routes)
         val statsCard = UiTheme.createCard(this, palette)
         periodStatsTitleView = TextView(this).apply {
@@ -1659,7 +1858,7 @@ class MainActivity : Activity(), TrackingState.Listener {
             setPadding(0, UiTheme.dp(this@MainActivity, 2), 0, 0)
         }
         statsCard.addView(periodHintView)
-        tab.addView(statsCard)
+        tripsStatsSection.addView(statsCard)
 
         // Card 3: Trips List (Period-scoped or All)
         val listCard = UiTheme.createCard(this, palette)
@@ -1738,7 +1937,7 @@ class MainActivity : Activity(), TrackingState.Listener {
         listCard.addView(filterRow)
         listCard.addView(tripHistorySummaryView)
         listCard.addView(tripListContainer)
-        tab.addView(listCard)
+        tripsHistorySection.addView(listCard)
 
         // Card 4: Overall Picture & Averages
         val periodCard = UiTheme.createCard(this, palette)
@@ -1794,7 +1993,9 @@ class MainActivity : Activity(), TrackingState.Listener {
             visibility = View.GONE
         }
         periodCard.addView(cityTipBanner)
-        tab.addView(periodCard)
+        tripsStatsSection.addView(periodCard)
+        tab.addView(tripsHistorySection)
+        tab.addView(tripsStatsSection)
         return tab
     }
 
@@ -1847,6 +2048,32 @@ class MainActivity : Activity(), TrackingState.Listener {
     private fun buildBookTab(): LinearLayout {
         val tab = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
+        val (bookSeg, _) = UiTheme.createSegmentedControl(
+            context = this,
+            p = palette,
+            labels = listOf("Έγγραφα", "Βιβλίο Σέρβις", "Ρυθμίσεις"),
+            initialIndex = bookSubTab
+        ) { idx ->
+            bookSubTab = idx
+            bookDocsSection.visibility = if (idx == 0) View.VISIBLE else View.GONE
+            bookLogSection.visibility = if (idx == 1) View.VISIBLE else View.GONE
+            bookSettingsSection.visibility = if (idx == 2) View.VISIBLE else View.GONE
+        }
+        tab.addView(bookSeg)
+
+        bookDocsSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (bookSubTab == 0) View.VISIBLE else View.GONE
+        }
+        bookLogSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (bookSubTab == 1) View.VISIBLE else View.GONE
+        }
+        bookSettingsSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (bookSubTab == 2) View.VISIBLE else View.GONE
+        }
+
         // Documents Card
         val docsCard = UiTheme.createCard(this, palette)
         val docsTop = LinearLayout(this).apply {
@@ -1857,11 +2084,13 @@ class MainActivity : Activity(), TrackingState.Listener {
         docsTop.addView(TextView(this).apply {
             text = "Έγγραφα & Υποχρεώσεις"
             setTextColor(palette.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
             typeface = Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         docsTop.addView(UiTheme.createButton(this, palette, "+ Προσθήκη", primary = true).apply {
+            minHeight = UiTheme.dp(this@MainActivity, 36)
+            minimumHeight = UiTheme.dp(this@MainActivity, 36)
             setOnClickListener {
                 AppDialogs.showDocumentEditorDialog(this@MainActivity, palette, prefs, null) { refreshAllUi() }
             }
@@ -1869,7 +2098,7 @@ class MainActivity : Activity(), TrackingState.Listener {
         documentsListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         docsCard.addView(docsTop)
         docsCard.addView(documentsListContainer)
-        tab.addView(docsCard)
+        bookDocsSection.addView(docsCard)
 
         // Service Book Card
         val logCard = UiTheme.createCard(this, palette)
@@ -1880,11 +2109,13 @@ class MainActivity : Activity(), TrackingState.Listener {
         logTop.addView(TextView(this).apply {
             text = "Βιβλίο Σέρβις & Έξοδα"
             setTextColor(palette.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
             typeface = Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         logTop.addView(UiTheme.createButton(this, palette, "+ Καταχώρηση", primary = true).apply {
+            minHeight = UiTheme.dp(this@MainActivity, 36)
+            minimumHeight = UiTheme.dp(this@MainActivity, 36)
             setOnClickListener {
                 AppDialogs.showServiceLogEditorDialog(this@MainActivity, palette, prefs, null) { refreshAllUi() }
             }
@@ -1898,24 +2129,91 @@ class MainActivity : Activity(), TrackingState.Listener {
         logCard.addView(logTop)
         logCard.addView(serviceCostSummaryView)
         logCard.addView(serviceLogContainer)
-        tab.addView(logCard)
+        bookLogSection.addView(logCard)
 
-        // Backup & Restore Card
+        // Settings Category: 1. Vehicle & Profile
+        val vehicleCard = UiTheme.createCard(this, palette)
+        vehicleCard.addView(TextView(this).apply {
+            text = "Όχημα & Προφίλ"
+            setTextColor(palette.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        settingsVehicleSummary = TextView(this).apply {
+            setTextColor(palette.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setLineSpacing(UiTheme.dp(this@MainActivity, 2).toFloat(), 1f)
+            setPadding(0, UiTheme.dp(this@MainActivity, 6), 0, UiTheme.dp(this@MainActivity, 10))
+        }
+        val vehBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        vehBtns.addView(UiTheme.createButton(this, palette, "Επεξεργασία", primary = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = UiTheme.dp(this@MainActivity, 8)
+            }
+            setOnClickListener {
+                AppDialogs.showEditVehicleProfileDialog(this@MainActivity, palette, prefs) { refreshAllUi() }
+            }
+        })
+        vehBtns.addView(UiTheme.createButton(this, palette, "Οδηγός ρύθμισης").apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                AppDialogs.showVehicleSetupWizard(this@MainActivity, palette, prefs, isFirstRun = false) { refreshAllUi() }
+            }
+        })
+        vehicleCard.addView(settingsVehicleSummary)
+        vehicleCard.addView(vehBtns)
+        bookSettingsSection.addView(vehicleCard)
+
+        // Settings Category: 2. Appearance & Odometer
+        val lookCard = UiTheme.createCard(this, palette)
+        lookCard.addView(TextView(this).apply {
+            text = "Εμφάνιση & Οδόμετρο"
+            setTextColor(palette.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        settingsAppearanceSummary = TextView(this).apply {
+            setTextColor(palette.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setLineSpacing(UiTheme.dp(this@MainActivity, 2).toFloat(), 1f)
+            setPadding(0, UiTheme.dp(this@MainActivity, 6), 0, UiTheme.dp(this@MainActivity, 10))
+        }
+        val lookBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        lookBtns.addView(UiTheme.createButton(this, palette, "Στυλ οδομέτρου", primary = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = UiTheme.dp(this@MainActivity, 8)
+            }
+            setOnClickListener {
+                AppDialogs.showOdometerStylePickerDialog(this@MainActivity, palette, prefs) {
+                    renderOdometer()
+                    renderBookSettingsSummary()
+                }
+            }
+        })
+        lookBtns.addView(UiTheme.createButton(this, palette, "Θέμα & χρώμα").apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { openAppearanceDialog() }
+        })
+        lookCard.addView(settingsAppearanceSummary)
+        lookCard.addView(lookBtns)
+        bookSettingsSection.addView(lookCard)
+
+        // Settings Category: 3. Backup & Restore
         val backupCard = UiTheme.createCard(this, palette)
         backupCard.addView(TextView(this).apply {
-            text = "Αντίγραφο Ασφαλείας (Backup)"
+            text = "Αντίγραφο Ασφαλείας"
             setTextColor(palette.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
             typeface = Typeface.DEFAULT_BOLD
         })
         backupCard.addView(TextView(this).apply {
-            text = "Αποθηκεύστε ή επαναφέρετε όλα τα χιλιόμετρα, τις συντηρήσεις, τα έγγραφα και το βιβλίο σέρβις σε ένα αρχείο."
+            text = "Εξαγωγή ή επαναφορά όλων των δεδομένων σε ένα αρχείο JSON."
             setTextColor(palette.textSecondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setPadding(0, UiTheme.dp(this@MainActivity, 6), 0, UiTheme.dp(this@MainActivity, 10))
         })
         val backupBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val exportBtn = UiTheme.createButton(this, palette, "Εξαγωγή αρχείου", primary = true).apply {
+        val exportBtn = UiTheme.createButton(this, palette, "Εξαγωγή", primary = true).apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = UiTheme.dp(this@MainActivity, 8)
             }
@@ -1928,9 +2226,9 @@ class MainActivity : Activity(), TrackingState.Listener {
         backupBtns.addView(exportBtn)
         backupBtns.addView(importBtn)
         backupCard.addView(backupBtns)
-        tab.addView(backupCard)
+        bookSettingsSection.addView(backupCard)
 
-        // App & Updates Card
+        // Settings Category: 4. App & Updates
         val updatesCard = UiTheme.createCard(this, palette)
         val updatesTop = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1939,7 +2237,7 @@ class MainActivity : Activity(), TrackingState.Listener {
         updatesTop.addView(TextView(this).apply {
             text = "Εφαρμογή & Ενημερώσεις"
             setTextColor(palette.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
             typeface = Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
@@ -1965,7 +2263,11 @@ class MainActivity : Activity(), TrackingState.Listener {
         updatesCard.addView(updatesTop)
         updatesCard.addView(updateStatusText)
         updatesCard.addView(checkUpdatesBtn)
-        tab.addView(updatesCard)
+        bookSettingsSection.addView(updatesCard)
+
+        tab.addView(bookDocsSection)
+        tab.addView(bookLogSection)
+        tab.addView(bookSettingsSection)
         return tab
     }
 
@@ -2020,19 +2322,47 @@ class MainActivity : Activity(), TrackingState.Listener {
         renderMaintenanceTab()
         renderTripsTab()
         renderBookTab()
+        renderBookSettingsSummary()
     }
 
     private fun renderVehicleHeader() {
-        headerTitleView.text = prefs.getVehicleProfile().displayName
+        val profile = prefs.getVehicleProfile()
+        headerTitleView.text = profile.resolvedDisplayName()
+        headerSubtitleView.text = profile.subtitleLine()
+    }
+
+    private fun renderBookSettingsSummary() {
+        val profile = prefs.getVehicleProfile()
+        val timingPart = if (profile.fuelType == FuelType.ELECTRIC) "" else " • ${profile.timingType.label}"
+        settingsVehicleSummary.text = "${profile.resolvedDisplayName()}\n${profile.effectiveFuelLabel()}$timingPart" +
+            (if (profile.year.isNotBlank()) " • ${profile.year}" else "") +
+            (if (profile.licensePlate.isNotBlank()) " • ${profile.licensePlate}" else "")
+
+        val app = prefs.getAppAppearance()
+        settingsAppearanceSummary.text =
+            "Οδόμετρο: ${app.odometerStyle.label}\nΘέμα: ${app.themeMode.label} • ${app.surfaceStyle.label}"
     }
 
     private fun renderOdometer() {
-        odometerValueView.text = MaintenanceEvaluator.formatKmWhole(prefs.getOdometerKm())
+        val app = prefs.getAppAppearance()
+        val snap = TrackingState.current
+        odometerStyleBtn.text = "${app.odometerStyle.label} ▾"
+        odometerView.setVisuals(app.odometerStyle, palette)
+        odometerView.setOdometer(
+            totalKm = prefs.getOdometerKm(),
+            tripKm = snap.currentTripKm,
+            gpsActive = snap.gpsActive,
+            animate = true
+        )
         odometerHintView.visibility = if (prefs.isOdometerInitialized()) View.GONE else View.VISIBLE
     }
 
     private fun renderLpgCard() {
+        val profile = prefs.getVehicleProfile()
         val state = prefs.getLpgTankState()
+        val shouldShow = profile.fuelType.supportsLpg || state.enabled
+        lpgCard.visibility = if (shouldShow) View.VISIBLE else View.GONE
+        if (!shouldShow) return
         val odo = prefs.getOdometerKm()
         val eval = MaintenanceEvaluator.evaluateLpgTank(state, odo)
 
@@ -2130,6 +2460,36 @@ class MainActivity : Activity(), TrackingState.Listener {
             (if (tbEval.tireStatus == MaintenanceStatus.SOON) 1 else 0) +
             (if (tbEval.batteryStatus == MaintenanceStatus.SOON) 1 else 0)
 
+        // Always update Quick Glance "Next Service" tile
+        val sortedMaint = MaintenanceEvaluator.evaluateAllSorted(
+            prefs.getItems(), odo, today, globalLead
+        )
+        val topItem = sortedMaint.firstOrNull { it.status != MaintenanceStatus.UNKNOWN }
+            ?: sortedMaint.firstOrNull()
+        if (topItem == null) {
+            nextServiceValueView.text = "Όλα εντάξει"
+            nextServiceValueView.setTextColor(palette.okColor)
+            nextServiceSubView.text = "Χωρίς καταχωρήσεις"
+        } else {
+            val (sColor, _) = UiTheme.statusColors(palette, topItem.status)
+            nextServiceValueView.text = topItem.item.name
+            nextServiceValueView.setTextColor(
+                if (topItem.status == MaintenanceStatus.OK) palette.textPrimary else sColor
+            )
+            nextServiceSubView.text = when {
+                topItem.status == MaintenanceStatus.UNKNOWN -> "Ορίστε ημερομηνία / km"
+                topItem.remainingKm != null && topItem.remainingKm <= 0.0 ->
+                    "Υπέρβαση ${MaintenanceEvaluator.formatKmWhole(abs(topItem.remainingKm))}"
+                topItem.remainingKm != null ->
+                    "σε ${MaintenanceEvaluator.formatKmWhole(topItem.remainingKm)}"
+                topItem.remainingDays != null && topItem.remainingDays <= 0L ->
+                    "Υπέρβαση ${abs(topItem.remainingDays)} ημ."
+                topItem.remainingDays != null ->
+                    "σε ${topItem.remainingDays} ημ."
+                else -> MaintenanceEvaluator.formatStatusLabel(topItem.status)
+            }
+        }
+
         if (overdueCount == 0 && soonCount == 0) {
             alertsBanner.visibility = View.GONE
             return
@@ -2151,8 +2511,8 @@ class MainActivity : Activity(), TrackingState.Listener {
         } else {
             ""
         }
-        val carName = prefs.getVehicleProfile().displayName
-        alertsBannerText.text = "Ειδοποιήσεις $carName: ${parts.joinToString(" • ")}$tireReplacePart (πατήστε για προβολή)"
+        val carName = prefs.getVehicleProfile().resolvedDisplayName()
+        alertsBannerText.text = "$carName: ${parts.joinToString(" • ")}$tireReplacePart"
         alertsBanner.setOnClickListener {
             val serviceIssue = maintAlerts.isNotEmpty() ||
                 oilEval.status == MaintenanceStatus.OVERDUE ||
@@ -2170,22 +2530,28 @@ class MainActivity : Activity(), TrackingState.Listener {
     private fun renderParkingCard() {
         val spot = prefs.getParkingSpot()
         if (spot == null) {
-            parkingStatusView.text = "Δεν υπάρχει αποθηκευμένη θέση. Αποθηκεύεται αυτόματα όταν σβήνετε το αυτοκίνητο."
-            parkingMapsBtn.visibility = View.GONE
-            parkingClearBtn.visibility = View.GONE
+            quickParkingValueView.text = "Χωρίς θέση"
+            quickParkingValueView.setTextColor(palette.textPrimary)
+            quickParkingSubView.text = "Αυτόματη αποθήκευση"
+            quickParkingClearView.visibility = View.GONE
             return
         }
-        val accPart = spot.accuracyM?.let { " • ακρίβεια ${it.toInt()} m" } ?: ""
-        parkingStatusView.text = "Αποθηκεύτηκε: ${MaintenanceEvaluator.formatDateTime(spot.timestampMs)}$accPart"
-        parkingMapsBtn.visibility = View.VISIBLE
-        parkingClearBtn.visibility = View.VISIBLE
+        quickParkingValueView.text = MaintenanceEvaluator.formatTime(spot.timestampMs)
+        quickParkingValueView.setTextColor(palette.accent)
+        quickParkingSubView.text = "Άνοιγμα στους Χάρτες"
+        quickParkingClearView.visibility = View.VISIBLE
     }
 
     private fun openParkingInMaps() {
-        val spot = prefs.getParkingSpot() ?: return
+        val spot = prefs.getParkingSpot()
+        if (spot == null) {
+            Toast.makeText(this, "Δεν υπάρχει αποθηκευμένη θέση στάθμευσης ακόμα.", Toast.LENGTH_SHORT).show()
+            return
+        }
         val lat = String.format(Locale.US, "%.6f", spot.latitude)
         val lon = String.format(Locale.US, "%.6f", spot.longitude)
-        val geoUri = Uri.parse("geo:$lat,$lon?q=$lat,$lon(Corolla+E110)")
+        val label = Uri.encode(prefs.getVehicleProfile().resolvedDisplayName())
+        val geoUri = Uri.parse("geo:$lat,$lon?q=$lat,$lon($label)")
         try {
             startActivity(Intent(Intent.ACTION_VIEW, geoUri))
         } catch (_: Exception) {
@@ -2209,12 +2575,15 @@ class MainActivity : Activity(), TrackingState.Listener {
 
         if (CompanionHelper.isSupported(this)) {
             val associated = CompanionHelper.isDeviceAssociated(this, addr)
+            companionRow.visibility = if (addr != null && !associated) View.VISIBLE else View.GONE
             companionStatusText.text = when {
-                addr == null -> "Αξιόπιστο ξύπνημα στο παρασκήνιο: Επιλέξτε πρώτα συσκευή Bluetooth."
-                associated -> "Αξιόπιστο ξύπνημα στο παρασκήνιο: Ενεργό ✓"
-                else -> "Αξιόπιστο ξύπνημα στο παρασκήνιο: Δεν έχει ρυθμιστεί (προτείνεται)"
+                addr == null -> "Επιλέξτε πρώτα συσκευή Bluetooth."
+                associated -> "Αξιόπιστο ξύπνημα: Ενεργό ✓"
+                else -> "Προαιρετικά: ρυθμίστε αξιόπιστο ξύπνημα στο παρασκήνιο."
             }
             companionStatusText.setTextColor(if (associated) palette.okColor else palette.textSecondary)
+        } else {
+            companionRow.visibility = View.GONE
         }
 
         suppressSwitchCallback = true
@@ -2235,30 +2604,28 @@ class MainActivity : Activity(), TrackingState.Listener {
             snapshot.statusMessage
         } else {
             val btName = prefs.getCarBtName()
+            val carName = prefs.getVehicleProfile().resolvedDisplayName()
             when {
                 !prefs.isTrackingEnabled() -> "Ανενεργό (0% μπαταρία)"
-                prefs.getCarBtAddress() == null -> "Σε αναμονή — επιλέξτε συσκευή Bluetooth"
-                else -> "Κοιμάται (0% μπαταρία) • Ξυπνάει με ${btName ?: "Corolla"}"
+                prefs.getCarBtAddress() == null -> "Επιλέξτε συσκευή Bluetooth"
+                else -> "Αναμονή • Ξυπνάει με ${btName ?: carName}"
             }
         }
-        serviceStatusView.text = "Κατάσταση: $statusText"
+        serviceStatusView.text = statusText
 
-        if (snapshot.gpsActive) {
-            val accPart = snapshot.lastAccuracyM?.let {
-                " • Ακρίβεια GPS: ${it.toInt()} m"
-            } ?: " • Αναμονή σήματος GPS..."
-            tripInfoView.text =
-                "Τρέχουσα διαδρομή: +${MaintenanceEvaluator.formatTripDistance(snapshot.currentTripKm)}$accPart"
-            tripInfoView.visibility = View.VISIBLE
-        } else {
-            tripInfoView.visibility = View.GONE
-        }
+        odometerView.setOdometer(
+            totalKm = prefs.getOdometerKm(),
+            tripKm = snapshot.currentTripKm,
+            gpsActive = snapshot.gpsActive,
+            animate = true
+        )
     }
 
     private fun renderPermissionsSection() {
-        val hidden = prefs.isPermissionsCardHidden()
+        val ready = PermissionHelper.isReadyForSilentAutoStart(this)
+        val hidden = prefs.isPermissionsCardHidden() || (ready && lastPermissionNotice == null && prefs.getLastAutoStartIssue() == null)
         permissionsCard.visibility = if (hidden) View.GONE else View.VISIBLE
-        showPermissionsBtn.visibility = if (hidden) View.VISIBLE else View.GONE
+        showPermissionsBtn.visibility = if (hidden && !ready) View.VISIBLE else View.GONE
 
         val fine = PermissionHelper.hasFineLocation(this)
         val bgLoc = PermissionHelper.hasBackgroundLocation(this)
@@ -2302,7 +2669,9 @@ class MainActivity : Activity(), TrackingState.Listener {
         val odo = prefs.getOdometerKm()
         val today = LocalDate.now().toEpochDay()
 
-        // Oil Check Card
+        // Oil Check Card (hidden for EVs)
+        val usesOil = prefs.getVehicleProfile().fuelType.usesEngineOil
+        oilCard.visibility = if (usesOil) View.VISIBLE else View.GONE
         val oilState = prefs.getOilCheckState()
         val oilEval = MaintenanceEvaluator.evaluateOilCheck(oilState, odo)
         val (oilFg, oilBg) = UiTheme.statusColors(palette, oilEval.status)
@@ -2413,6 +2782,10 @@ class MainActivity : Activity(), TrackingState.Listener {
             todayEpochDay = today,
             globalLeadKm = lead
         )
+        val nOver = evaluated.count { it.status == MaintenanceStatus.OVERDUE }
+        val nSoon = evaluated.count { it.status == MaintenanceStatus.SOON }
+        val nOk = evaluated.count { it.status == MaintenanceStatus.OK }
+        serviceSummaryRow.text = "$nOver εκπρόθεσμα • $nSoon πλησιάζουν • $nOk εντάξει"
         if (evaluated.isEmpty()) {
             maintenanceListContainer.addView(TextView(this).apply {
                 text = "Δεν υπάρχουν εργασίες συντήρησης. Πατήστε «+ Προσθήκη»."
@@ -3129,7 +3502,7 @@ class MainActivity : Activity(), TrackingState.Listener {
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/json"
-            putExtra(Intent.EXTRA_TITLE, "Corolla_E110_Backup_${LocalDate.now()}.json")
+            putExtra(Intent.EXTRA_TITLE, "CarMonitor_Backup_${LocalDate.now()}.json")
         }
         try {
             @Suppress("DEPRECATION")
@@ -3198,7 +3571,7 @@ class MainActivity : Activity(), TrackingState.Listener {
             AppExecutors.runOnMain {
                 if (isFinishing || isDestroyed) return@runOnMain
                 if (raw == null || preview == null) {
-                    Toast.makeText(this, "Το αρχείο δεν είναι έγκυρο αντίγραφο της Corolla E110.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Το αρχείο δεν είναι έγκυρο αντίγραφο CarMonitor.", Toast.LENGTH_LONG).show()
                     return@runOnMain
                 }
 
@@ -3232,9 +3605,14 @@ class MainActivity : Activity(), TrackingState.Listener {
     }
 
     private fun confirmResetDefaults() {
+        val profile = prefs.getVehicleProfile()
+        val timingPart = if (profile.fuelType == FuelType.ELECTRIC) "" else " • ${profile.timingType.label}"
         UiTheme.dialogBuilder(this, palette)
-            .setTitle("Επαναφορά προγράμματος 4ZZ-FE + LPG")
-            .setMessage("Να επανέλθει η λίστα στα εργοστασιακά διαστήματα Corolla E110 4ZZ-FE με υγραέριο; Οι καταχωρημένες ημερομηνίες σας θα μηδενιστούν.")
+            .setTitle("Επαναφορά προτύπου συντήρησης")
+            .setMessage(
+                "Να επανέλθει η λίστα στα προτεινόμενα διαστήματα για ${profile.fuelType.label}$timingPart; " +
+                    "Οι καταχωρημένες ημερομηνίες σας θα μηδενιστούν."
+            )
             .setPositiveButton("Επαναφορά") { _, _ ->
                 prefs.resetToOfficialDefaults()
                 refreshAllUi()
@@ -3543,6 +3921,9 @@ class MainActivity : Activity(), TrackingState.Listener {
     companion object {
         const val EXTRA_AUTO_START_DRIVE = "gr.corolla.app.EXTRA_AUTO_START_DRIVE"
         private const val STATE_CURRENT_TAB = "state_current_tab"
+        private const val STATE_SERVICE_SUB_TAB = "state_service_sub_tab"
+        private const val STATE_TRIPS_SUB_TAB = "state_trips_sub_tab"
+        private const val STATE_BOOK_SUB_TAB = "state_book_sub_tab"
         private const val STATE_TRIP_CHART_MODE = "state_trip_chart_mode"
         private const val STATE_TRIP_ANCHOR_DAY = "state_trip_anchor_day"
         private const val STATE_TRIP_HISTORY_SCOPE = "state_trip_history_scope"

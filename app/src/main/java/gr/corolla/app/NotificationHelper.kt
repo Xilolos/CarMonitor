@@ -40,7 +40,7 @@ object NotificationHelper {
             "Ειδοποιήσεις συντήρησης & εγγράφων",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Ειδοποιεί για σέρβις, έλεγχο λαδιού, ελαστικά, ΚΤΕΟ και έγγραφα της Corolla."
+            description = "Ειδοποιεί για σέρβις, έλεγχο λαδιού, ελαστικά, ΚΤΕΟ και έγγραφα του οχήματός σας."
             enableVibration(true)
         }
 

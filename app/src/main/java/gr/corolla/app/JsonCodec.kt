@@ -551,7 +551,7 @@ object JsonCodec {
         val range = obj.optInt("rangeKm", 400).coerceAtLeast(50)
         val warn = obj.optInt("warnBeforeKm", 60).coerceIn(1, (range - 1).coerceAtLeast(1))
         return LpgTankState(
-            enabled = obj.optBoolean("enabled", true),
+            enabled = obj.optBoolean("enabled", false),
             rangeKm = range,
             warnBeforeKm = warn,
             lastFillKm = optNullableDouble(obj, "lastFillKm"),
@@ -586,9 +586,13 @@ object JsonCodec {
     private fun vehicleProfileToObject(profile: VehicleProfile): JSONObject {
         return JSONObject().apply {
             put("displayName", profile.displayName)
+            put("make", profile.make)
+            put("model", profile.model)
             put("modelSpec", profile.modelSpec)
             put("year", profile.year)
             put("engine", profile.engine)
+            put("fuelType", profile.fuelType.key)
+            put("timingType", profile.timingType.key)
             put("fuel", profile.fuel)
             put("oilSpec", profile.oilSpec)
             put("licensePlate", profile.licensePlate)
@@ -602,12 +606,32 @@ object JsonCodec {
         fun strOrDefault(key: String, fallback: String): String =
             if (obj.has(key) && !obj.isNull(key)) obj.getString(key) else fallback
 
+        val fuelText = strOrDefault("fuel", d.fuel)
+        val explicitFuelType = optNullableString(obj, "fuelType")
+        val resolvedFuelType = if (!explicitFuelType.isNullOrBlank()) {
+            FuelType.fromKey(explicitFuelType)
+        } else {
+            FuelType.inferFromLegacyFuelText(fuelText)
+        }
+        val explicitTimingType = optNullableString(obj, "timingType")
+        val resolvedTimingType = if (!explicitTimingType.isNullOrBlank()) {
+            TimingType.fromKey(explicitTimingType)
+        } else if (resolvedFuelType == FuelType.ELECTRIC) {
+            TimingType.NONE
+        } else {
+            TimingType.CHAIN
+        }
+
         return VehicleProfile(
             displayName = strOrDefault("displayName", d.displayName).trim().ifBlank { d.displayName },
+            make = strOrDefault("make", d.make),
+            model = strOrDefault("model", d.model),
             modelSpec = strOrDefault("modelSpec", d.modelSpec),
             year = strOrDefault("year", d.year),
             engine = strOrDefault("engine", d.engine),
-            fuel = strOrDefault("fuel", d.fuel),
+            fuelType = resolvedFuelType,
+            timingType = resolvedTimingType,
+            fuel = fuelText,
             oilSpec = strOrDefault("oilSpec", d.oilSpec),
             licensePlate = strOrDefault("licensePlate", d.licensePlate),
             vin = strOrDefault("vin", d.vin),
@@ -621,6 +645,7 @@ object JsonCodec {
             put("accentPreset", appearance.accentPreset.key)
             appearance.customAccentHex?.let { put("customAccentHex", it) }
             put("surfaceStyle", appearance.surfaceStyle.key)
+            put("odometerStyle", appearance.odometerStyle.key)
         }
     }
 
@@ -629,7 +654,8 @@ object JsonCodec {
             themeMode = ThemeModePref.fromKey(optNullableString(obj, "themeMode")),
             accentPreset = AccentPreset.fromKey(optNullableString(obj, "accentPreset")),
             customAccentHex = optNullableString(obj, "customAccentHex")?.takeIf { it.isNotBlank() },
-            surfaceStyle = SurfaceStylePref.fromKey(optNullableString(obj, "surfaceStyle"))
+            surfaceStyle = SurfaceStylePref.fromKey(optNullableString(obj, "surfaceStyle")),
+            odometerStyle = OdometerStyle.fromKey(optNullableString(obj, "odometerStyle"))
         )
     }
 

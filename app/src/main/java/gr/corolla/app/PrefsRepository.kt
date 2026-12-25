@@ -29,21 +29,13 @@ class PrefsRepository(context: Context) {
 
             val savedVersion = prefs.getInt(KEY_DEFAULTS_VERSION, 1)
             if (savedVersion < CURRENT_DEFAULTS_VERSION) {
+                val profile = getVehicleProfile()
                 val existing = getItems()
                 val untouched = existing.all {
                     it.lastDoneKm == null && it.lastDoneDateEpochDay == null
                 }
                 if (untouched) {
-                    saveItemsInternal(DefaultMaintenanceItems.createDefaults())
-                } else {
-                    val existingIds = existing.map { it.id }.toSet()
-                    val missingLpg = DefaultMaintenanceItems.createDefaults().filter {
-                        it.id !in existingIds &&
-                            (it.id == "lpg_vapor_filter" || it.id == "lpg_liquid_filter" || it.id == "valve_clearance")
-                    }
-                    if (missingLpg.isNotEmpty()) {
-                        saveItemsInternal(existing + missingLpg)
-                    }
+                    saveItemsInternal(DefaultMaintenanceItems.forVehicle(profile.fuelType, profile.timingType))
                 }
                 prefs.edit().putInt(KEY_DEFAULTS_VERSION, CURRENT_DEFAULTS_VERSION).apply()
             }
@@ -52,7 +44,8 @@ class PrefsRepository(context: Context) {
 
     fun resetToOfficialDefaults() {
         synchronized(LOCK) {
-            saveItemsInternal(DefaultMaintenanceItems.createDefaults())
+            val profile = getVehicleProfile()
+            saveItemsInternal(DefaultMaintenanceItems.forVehicle(profile.fuelType, profile.timingType))
             prefs.edit()
                 .putBoolean(KEY_DEFAULTS_SEEDED, true)
                 .putInt(KEY_DEFAULTS_VERSION, CURRENT_DEFAULTS_VERSION)
@@ -483,18 +476,59 @@ class PrefsRepository(context: Context) {
 
     fun saveVehicleProfile(profile: VehicleProfile) {
         val normalized = profile.copy(
-            displayName = profile.displayName.trim().ifBlank { VehicleProfile().displayName },
+            displayName = profile.resolvedDisplayName(),
+            make = profile.make.trim(),
+            model = profile.model.trim(),
             modelSpec = profile.modelSpec.trim(),
             year = profile.year.trim(),
             engine = profile.engine.trim(),
-            fuel = profile.fuel.trim(),
+            fuel = profile.effectiveFuelLabel(),
             oilSpec = profile.oilSpec.trim(),
             licensePlate = profile.licensePlate.trim(),
             vin = profile.vin.trim(),
             notes = profile.notes.trim()
         )
         synchronized(LOCK) {
-            prefs.edit().putString(KEY_VEHICLE_PROFILE_JSON, JsonCodec.encodeVehicleProfile(normalized)).apply()
+            prefs.edit()
+                .putString(KEY_VEHICLE_PROFILE_JSON, JsonCodec.encodeVehicleProfile(normalized))
+                .putBoolean(KEY_VEHICLE_CONFIGURED, true)
+                .apply()
+        }
+    }
+
+    fun isVehicleConfigured(): Boolean {
+        synchronized(LOCK) {
+            return prefs.getBoolean(KEY_VEHICLE_CONFIGURED, false) ||
+                prefs.contains(KEY_VEHICLE_PROFILE_JSON) ||
+                isOdometerInitialized()
+        }
+    }
+
+    fun setVehicleConfigured(configured: Boolean) {
+        synchronized(LOCK) {
+            prefs.edit().putBoolean(KEY_VEHICLE_CONFIGURED, configured).apply()
+        }
+    }
+
+    fun applyVehicleSetup(
+        profile: VehicleProfile,
+        applyRecommendedSchedule: Boolean,
+        initialOdometerKm: Double? = null
+    ) {
+        synchronized(LOCK) {
+            saveVehicleProfile(profile)
+            val currLpg = getLpgTankState()
+            saveLpgTankState(currLpg.copy(enabled = profile.fuelType.supportsLpg))
+            if (initialOdometerKm != null && initialOdometerKm.isFinite() && initialOdometerKm >= 0.0) {
+                setOdometerKm(initialOdometerKm)
+            }
+            if (applyRecommendedSchedule) {
+                saveItemsInternal(DefaultMaintenanceItems.forVehicle(profile.fuelType, profile.timingType))
+                val existingDocs = getDocuments().associateBy { it.id }
+                val recommendedDocs = DefaultDocuments.forVehicle(profile.fuelType)
+                val mergedDocs = recommendedDocs.map { existingDocs[it.id] ?: it }
+                saveDocumentsInternal(mergedDocs)
+            }
         }
     }
 
@@ -675,6 +709,7 @@ class PrefsRepository(context: Context) {
         private const val KEY_TIRE_BATTERY_JSON = "tire_battery_json"
         private const val KEY_LPG_TANK_JSON = "lpg_tank_json"
         private const val KEY_VEHICLE_PROFILE_JSON = "vehicle_profile_json"
+        private const val KEY_VEHICLE_CONFIGURED = "vehicle_configured"
         private const val KEY_APPEARANCE_JSON = "appearance_json"
         private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
         private const val KEY_SKIPPED_UPDATE_TAG = "skipped_update_tag"

@@ -329,18 +329,86 @@ object UiTheme {
     }
 
     fun createCard(context: Context, p: ThemePalette): LinearLayout {
-        val pad = dp(context, 18)
+        val pad = dp(context, 16)
         return LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedRect(context, p.cardBg, 20, p.cardBorder, 1)
+            background = roundedRect(context, p.cardBg, 16, p.cardBorder, 1)
             setPadding(pad, pad, pad, pad)
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
-            lp.bottomMargin = dp(context, 14)
+            lp.bottomMargin = dp(context, 12)
             layoutParams = lp
         }
+    }
+
+    fun sectionEyebrow(context: Context, p: ThemePalette, title: String): TextView {
+        return TextView(context).apply {
+            text = title
+            setTextColor(p.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.08f
+            setPadding(dp(context, 4), dp(context, 4), 0, dp(context, 6))
+        }
+    }
+
+    fun createSegmentedControl(
+        context: Context,
+        p: ThemePalette,
+        labels: List<String>,
+        initialIndex: Int,
+        onSelected: (Int) -> Unit
+    ): Pair<LinearLayout, (Int) -> Unit> {
+        val track = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = roundedRect(context, p.secondaryBtnBg, 12, p.cardBorder, 1)
+            val pad = dp(context, 3)
+            setPadding(pad, pad, pad, pad)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(context, 12)
+            }
+        }
+        val items = ArrayList<TextView>(labels.size)
+        fun updateSelected(activeIdx: Int) {
+            items.forEachIndexed { i, tv ->
+                if (i == activeIdx) {
+                    tv.background = roundedRect(context, p.cardBg, 9, p.cardBorder, 1)
+                    tv.setTextColor(p.textPrimary)
+                    tv.typeface = Typeface.DEFAULT_BOLD
+                } else {
+                    tv.background = null
+                    tv.setTextColor(p.textSecondary)
+                    tv.typeface = Typeface.DEFAULT
+                }
+            }
+        }
+        labels.forEachIndexed { idx, label ->
+            val tv = TextView(context).apply {
+                text = label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                isClickable = true
+                isFocusable = true
+                minHeight = dp(context, 36)
+                setPadding(dp(context, 6), dp(context, 8), dp(context, 6), dp(context, 8))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    updateSelected(idx)
+                    onSelected(idx)
+                }
+            }
+            items.add(tv)
+            track.addView(tv)
+        }
+        updateSelected(initialIndex.coerceIn(0, (labels.size - 1).coerceAtLeast(0)))
+        return track to ::updateSelected
     }
 
     fun createButton(
@@ -375,8 +443,8 @@ object UiTheme {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             typeface = if (primary || danger || softDanger) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             background = rippleBg(context, bgColor, 12, strokeColor)
-            minHeight = dp(context, 42)
-            minimumHeight = dp(context, 42)
+            minHeight = dp(context, 44)
+            minimumHeight = dp(context, 44)
             setPadding(dp(context, 14), dp(context, 8), dp(context, 14), dp(context, 8))
             stateListAnimator = null
         }

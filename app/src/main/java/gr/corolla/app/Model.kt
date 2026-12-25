@@ -317,7 +317,7 @@ data class BackupPreview(
 )
 
 data class LpgTankState(
-    val enabled: Boolean = true,
+    val enabled: Boolean = false,
     val rangeKm: Int = 400,
     val warnBeforeKm: Int = 60,
     val lastFillKm: Double? = null,
@@ -335,17 +335,101 @@ data class LpgTankEvaluation(
     val percentRemaining: Int?
 )
 
+enum class FuelType(
+    val key: String,
+    val label: String,
+    val shortLabel: String,
+    val supportsLpg: Boolean,
+    val usesEngineOil: Boolean
+) {
+    PETROL("petrol", "Βενζίνη", "Βενζίνη", false, true),
+    DIESEL("diesel", "Πετρέλαιο (Diesel)", "Diesel", false, true),
+    PETROL_LPG("petrol_lpg", "Βενζίνη / LPG", "LPG", true, true),
+    HYBRID("hybrid", "Υβριδικό (Hybrid)", "Hybrid", false, true),
+    ELECTRIC("electric", "Ηλεκτρικό (EV)", "EV", false, false);
+
+    companion object {
+        fun fromKey(raw: String?): FuelType =
+            values().firstOrNull { it.key.equals(raw?.trim(), ignoreCase = true) } ?: PETROL
+
+        fun inferFromLegacyFuelText(raw: String?): FuelType {
+            val s = raw?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
+            return when {
+                s.contains("lpg") || s.contains("υγραέρ") || s.contains("αέριο") -> PETROL_LPG
+                s.contains("diesel") || s.contains("πετρέλ") -> DIESEL
+                s.contains("hybrid") || s.contains("υβριδ") -> HYBRID
+                s.contains("electric") || s.contains("ηλεκτρ") || s == "ev" -> ELECTRIC
+                else -> PETROL
+            }
+        }
+    }
+}
+
+enum class TimingType(val key: String, val label: String, val shortLabel: String) {
+    CHAIN("chain", "Καδένα χρονισμού", "Καδένα"),
+    BELT("belt", "Ιμάντας χρονισμού", "Ιμάντας"),
+    NONE("none", "Χωρίς (EV / Άλλο)", "Χωρίς");
+
+    companion object {
+        fun fromKey(raw: String?): TimingType =
+            values().firstOrNull { it.key.equals(raw?.trim(), ignoreCase = true) } ?: CHAIN
+    }
+}
+
+enum class OdometerStyle(val key: String, val label: String, val description: String) {
+    MECHANICAL("mechanical", "Μηχανικό", "Κυλινδρικά ρολά με δέκατα"),
+    DIGITAL_LCD("digital_lcd", "Ψηφιακό LCD", "7-segment ρετρό οθόνη"),
+    OPTITRON("optitron", "Optitron LED", "Φωτιζόμενο καντράν αντίθεσης"),
+    COCKPIT("cockpit", "Cockpit", "Σύγχρονος ψηφιακός πίνακας");
+
+    companion object {
+        fun fromKey(raw: String?): OdometerStyle =
+            values().firstOrNull { it.key.equals(raw?.trim(), ignoreCase = true) } ?: MECHANICAL
+    }
+}
+
 data class VehicleProfile(
-    val displayName: String = "Toyota Corolla",
-    val modelSpec: String = "Toyota Corolla E110 (ZZE111)",
-    val year: String = "2000",
-    val engine: String = "4ZZ-FE • 1.4 VVT-i (καδένα χρονισμού)",
-    val fuel: String = "Βενζίνη / Υγραέριο (LPG)",
-    val oilSpec: String = "5W-30 • 15.000 km / 12 μήνες (πόλη: 7.500 km / 6 μήνες)",
+    val displayName: String = DEFAULT_DISPLAY_NAME,
+    val make: String = "",
+    val model: String = "",
+    val modelSpec: String = "",
+    val year: String = "",
+    val engine: String = "",
+    val fuelType: FuelType = FuelType.PETROL,
+    val timingType: TimingType = TimingType.CHAIN,
+    val fuel: String = "",
+    val oilSpec: String = "",
     val licensePlate: String = "",
     val vin: String = "",
     val notes: String = ""
-)
+) {
+    fun resolvedDisplayName(): String {
+        val explicit = displayName.trim()
+        if (explicit.isNotEmpty() && explicit != DEFAULT_DISPLAY_NAME) return explicit
+        val composed = listOf(make.trim(), model.trim()).filter { it.isNotEmpty() }.joinToString(" ")
+        return composed.ifBlank { explicit.ifBlank { DEFAULT_DISPLAY_NAME } }
+    }
+
+    fun effectiveModelSpec(): String {
+        val explicit = modelSpec.trim()
+        if (explicit.isNotEmpty()) return explicit
+        return listOf(make.trim(), model.trim()).filter { it.isNotEmpty() }.joinToString(" ")
+    }
+
+    fun effectiveFuelLabel(): String = fuel.trim().ifBlank { fuelType.label }
+
+    fun subtitleLine(): String {
+        val parts = ArrayList<String>(3)
+        if (year.isNotBlank()) parts.add(year.trim())
+        parts.add(fuelType.shortLabel)
+        if (engine.isNotBlank()) parts.add(engine.trim())
+        return parts.joinToString(" • ")
+    }
+
+    companion object {
+        const val DEFAULT_DISPLAY_NAME = "Το Όχημά μου"
+    }
+}
 
 enum class ThemeModePref(val key: String, val label: String) {
     SYSTEM("system", "Αυτόματο"),
@@ -359,12 +443,12 @@ enum class ThemeModePref(val key: String, val label: String) {
 }
 
 enum class AccentPreset(val key: String, val label: String, val colorInt: Int) {
-    TOYOTA_RED("toyota_red", "Toyota Red", 0xFFEB0A1E.toInt()),
-    HYBRID_BLUE("hybrid_blue", "Hybrid Blue", 0xFF0072CE.toInt()),
-    COBALT("cobalt", "Cobalt", 0xFF2563EB.toInt()),
-    ECO_GREEN("eco_green", "Eco Green", 0xFF059669.toInt()),
-    OPTITRON_AMBER("optitron_amber", "Optitron Amber", 0xFFD97706.toInt()),
-    SLATE_MONO("slate_mono", "Minimal Slate", 0xFF475569.toInt());
+    TOYOTA_RED("toyota_red", "Κόκκινο Sport", 0xFFEB0A1E.toInt()),
+    HYBRID_BLUE("hybrid_blue", "Μπλε Hybrid", 0xFF0072CE.toInt()),
+    COBALT("cobalt", "Κοβάλτιο", 0xFF2563EB.toInt()),
+    ECO_GREEN("eco_green", "Πράσινο Eco", 0xFF059669.toInt()),
+    OPTITRON_AMBER("optitron_amber", "Κεχριμπάρι", 0xFFD97706.toInt()),
+    SLATE_MONO("slate_mono", "Γραφίτης", 0xFF475569.toInt());
 
     companion object {
         fun fromKey(raw: String?): AccentPreset =
@@ -387,171 +471,111 @@ data class AppAppearance(
     val themeMode: ThemeModePref = ThemeModePref.SYSTEM,
     val accentPreset: AccentPreset = AccentPreset.TOYOTA_RED,
     val customAccentHex: String? = null,
-    val surfaceStyle: SurfaceStylePref = SurfaceStylePref.CLEAN
+    val surfaceStyle: SurfaceStylePref = SurfaceStylePref.CLEAN,
+    val odometerStyle: OdometerStyle = OdometerStyle.MECHANICAL
 )
 
 object DefaultMaintenanceItems {
-    /**
-     * Official Toyota Europe periodic maintenance intervals for the 2000 Corolla E110 (ZZE111)
-     * with the 1.4L VVT-i 4ZZ-FE petrol engine adapted for LPG (Autogas) operation in Greece.
-     */
-    fun createDefaults(): List<MaintenanceItem> = listOf(
-        MaintenanceItem(
-            id = "engine_oil",
-            name = "Λάδια κινητήρα & φίλτρο (5W-30)",
-            intervalKm = 15000,
-            intervalMonths = 12,
-            lastDoneKm = null,
-            lastDoneDateEpochDay = null,
-            leadKmOverride = null
-        ),
-        MaintenanceItem(
-            id = "lpg_vapor_filter",
-            name = "Φίλτρο αέριας φάσης υγραερίου (LPG)",
-            intervalKm = 15000,
-            intervalMonths = 12,
-            lastDoneKm = null,
-            lastDoneDateEpochDay = null,
-            leadKmOverride = null
-        ),
-        MaintenanceItem(
-            id = "cabin_filter",
-            name = "Φίλτρο καμπίνας (A/C)",
-            intervalKm = 15000,
-            intervalMonths = 12,
-            lastDoneKm = null,
-            lastDoneDateEpochDay = null,
-            leadKmOverride = null
-        ),
-        MaintenanceItem(
-            id = "brakes_check",
-            name = "Έλεγχος φρένων (τακάκια, δίσκοι, σωληνάκια)",
-            intervalKm = 15000,
-            intervalMonths = 12,
-            lastDoneKm = null,
-            lastDoneDateEpochDay = null,
-            leadKmOverride = null
-        ),
-        MaintenanceItem(
-            id = "lpg_liquid_filter",
-            name = "Φίλτρο υγρής φάσης υγραερίου (LPG)",
-            intervalKm = 30000,
-            intervalMonths = 24,
-            lastDoneKm = null,
-            lastDoneDateEpochDay = null,
-            leadKmOverride = null
-        ),
-        MaintenanceItem(
-            id = "spark_plugs",
-            name = "Μπουζί (για υγραέριο LPG)",
-            intervalKm = 30000,
-            intervalMonths = 24,
-            lastDoneKm = null,
-            lastDoneDateEpochDay = null,
-            leadKmOverride = null
-        ),
-        MaintenanceItem(
-            id = "valve_clearance",
-            name = "Έλεγχος διακένων βαλβίδων (4ZZ-FE + LPG)",
-            intervalKm = 35000,
-            intervalMonths = 36,
-            lastDoneKm = null,
-            lastDoneDateEpochDay = null,
-            leadKmOverride = null
-        ),
-        MaintenanceItem(
-            id = "air_filter",
-            name = "Φίλτρο αέρα κινητήρα",
-            intervalKm = 30000,
-            intervalMonths = 24,
-            lastDoneKm = null,
-            lastDoneDateEpochDay = null,
-            leadKmOverride = null
-        ),
-        MaintenanceItem(
-            id = "brake_fluid",
-            name = "Υγρά φρένων (DOT 3 / DOT 4)",
-            intervalKm = 30000,
-            intervalMonths = 24,
-            lastDoneKm = null,
-            lastDoneDateEpochDay = null,
-            leadKmOverride = null
-        ),
-        MaintenanceItem(
-            id = "coolant",
-            name = "Ψυκτικό υγρό (Toyota LLC κόκκινο)",
-            intervalKm = 30000,
-            intervalMonths = 24,
-            lastDoneKm = null,
-            lastDoneDateEpochDay = null,
-            leadKmOverride = null
-        ),
-        MaintenanceItem(
-            id = "drive_belts",
-            name = "Έλεγχος ιμάντα παρελκομένων (δυναμό / A/C)",
-            intervalKm = 30000,
-            intervalMonths = 24,
-            lastDoneKm = null,
-            lastDoneDateEpochDay = null,
-            leadKmOverride = null
-        ),
-        MaintenanceItem(
-            id = "gearbox_oil",
-            name = "Βαλβολίνες κιβωτίου (75W-90 GL-4/GL-5)",
-            intervalKm = 60000,
-            intervalMonths = 48,
-            lastDoneKm = null,
-            lastDoneDateEpochDay = null,
-            leadKmOverride = null
-        ),
-        MaintenanceItem(
-            id = "fuel_filter",
-            name = "Φίλτρο βενζίνης (εντός ρεζερβουάρ)",
-            intervalKm = 60000,
-            intervalMonths = 48,
-            lastDoneKm = null,
-            lastDoneDateEpochDay = null,
-            leadKmOverride = null
-        )
-    )
+    fun createDefaults(): List<MaintenanceItem> = forVehicle(FuelType.PETROL, TimingType.CHAIN)
+
+    fun forVehicle(fuelType: FuelType, timingType: TimingType): List<MaintenanceItem> {
+        val items = ArrayList<MaintenanceItem>()
+        when (fuelType) {
+            FuelType.PETROL, FuelType.PETROL_LPG -> {
+                items.add(MaintenanceItem("engine_oil", "Λάδια κινητήρα & φίλτρο", 15000, 12, null, null, null))
+                if (fuelType == FuelType.PETROL_LPG) {
+                    items.add(MaintenanceItem("lpg_vapor_filter", "Φίλτρο αέριας φάσης LPG", 15000, 12, null, null, null))
+                }
+                items.add(MaintenanceItem("cabin_filter", "Φίλτρο καμπίνας (A/C)", 15000, 12, null, null, null))
+                items.add(MaintenanceItem("brakes_check", "Έλεγχος φρένων (τακάκια / δίσκοι)", 15000, 12, null, null, null))
+                if (fuelType == FuelType.PETROL_LPG) {
+                    items.add(MaintenanceItem("lpg_liquid_filter", "Φίλτρο υγρής φάσης LPG", 30000, 24, null, null, null))
+                }
+                items.add(MaintenanceItem("air_filter", "Φίλτρο αέρα κινητήρα", 30000, 24, null, null, null))
+                items.add(
+                    MaintenanceItem(
+                        "spark_plugs",
+                        if (fuelType == FuelType.PETROL_LPG) "Μπουζί (για υγραέριο LPG)" else "Μπουζί",
+                        30000,
+                        24,
+                        null,
+                        null,
+                        null
+                    )
+                )
+                if (fuelType == FuelType.PETROL_LPG) {
+                    items.add(MaintenanceItem("valve_clearance", "Έλεγχος διακένων βαλβίδων (LPG)", 35000, 36, null, null, null))
+                }
+                items.add(MaintenanceItem("brake_fluid", "Υγρά φρένων (DOT 4)", 30000, 24, null, null, null))
+                items.add(MaintenanceItem("drive_belts", "Έλεγχος ιμάντα παρελκομένων", 30000, 24, null, null, null))
+                items.add(MaintenanceItem("coolant", "Ψυκτικό υγρό κινητήρα", 60000, 48, null, null, null))
+                items.add(MaintenanceItem("gearbox_oil", "Βαλβολίνες κιβωτίου", 60000, 48, null, null, null))
+            }
+
+            FuelType.DIESEL -> {
+                items.add(MaintenanceItem("engine_oil", "Λάδια κινητήρα & φίλτρο", 15000, 12, null, null, null))
+                items.add(MaintenanceItem("cabin_filter", "Φίλτρο καμπίνας (A/C)", 15000, 12, null, null, null))
+                items.add(MaintenanceItem("brakes_check", "Έλεγχος φρένων (τακάκια / δίσκοι)", 15000, 12, null, null, null))
+                items.add(MaintenanceItem("diesel_filter", "Φίλτρο πετρελαίου", 30000, 24, null, null, null))
+                items.add(MaintenanceItem("air_filter", "Φίλτρο αέρα κινητήρα", 30000, 24, null, null, null))
+                items.add(MaintenanceItem("dpf_egr_check", "Έλεγχος DPF / EGR", 30000, 24, null, null, null))
+                items.add(MaintenanceItem("brake_fluid", "Υγρά φρένων (DOT 4)", 30000, 24, null, null, null))
+                items.add(MaintenanceItem("drive_belts", "Έλεγχος ιμάντα παρελκομένων", 30000, 24, null, null, null))
+                items.add(MaintenanceItem("coolant", "Ψυκτικό υγρό κινητήρα", 60000, 48, null, null, null))
+                items.add(MaintenanceItem("gearbox_oil", "Βαλβολίνες κιβωτίου", 60000, 48, null, null, null))
+            }
+
+            FuelType.HYBRID -> {
+                items.add(MaintenanceItem("engine_oil", "Λάδια κινητήρα & φίλτρο", 15000, 12, null, null, null))
+                items.add(MaintenanceItem("cabin_filter", "Φίλτρο καμπίνας (A/C)", 15000, 12, null, null, null))
+                items.add(MaintenanceItem("hybrid_battery_filter", "Καθαρισμός φίλτρου υβριδικής μπαταρίας", 15000, 12, null, null, null))
+                items.add(MaintenanceItem("brakes_check", "Έλεγχος φρένων (τακάκια / δίσκοι)", 15000, 12, null, null, null))
+                items.add(MaintenanceItem("air_filter", "Φίλτρο αέρα κινητήρα", 30000, 24, null, null, null))
+                items.add(MaintenanceItem("brake_fluid", "Υγρά φρένων (DOT 4)", 30000, 24, null, null, null))
+                items.add(MaintenanceItem("spark_plugs", "Μπουζί ιριδίου", 60000, 48, null, null, null))
+                items.add(MaintenanceItem("coolant", "Ψυκτικό υγρό κινητήρα & inverter", 60000, 48, null, null, null))
+            }
+
+            FuelType.ELECTRIC -> {
+                items.add(MaintenanceItem("cabin_filter", "Φίλτρο καμπίνας (A/C)", 15000, 12, null, null, null))
+                items.add(MaintenanceItem("brakes_check", "Έλεγχος & λίπανση φρένων", 20000, 24, null, null, null))
+                items.add(MaintenanceItem("suspension_wipers", "Έλεγχος ανάρτησης & υαλοκαθαριστήρων", 20000, 12, null, null, null))
+                items.add(MaintenanceItem("brake_fluid", "Υγρά φρένων (DOT 4)", 30000, 24, null, null, null))
+                items.add(MaintenanceItem("coolant", "Ψυκτικό μπαταρίας / inverter", 60000, 48, null, null, null))
+            }
+        }
+
+        if (timingType == TimingType.BELT && fuelType != FuelType.ELECTRIC) {
+            items.add(
+                MaintenanceItem(
+                    id = "timing_belt",
+                    name = "Ιμάντας χρονισμού & αντλία νερού",
+                    intervalKm = 90000,
+                    intervalMonths = 60,
+                    lastDoneKm = null,
+                    lastDoneDateEpochDay = null,
+                    leadKmOverride = null
+                )
+            )
+        }
+        return items
+    }
 }
 
 object DefaultDocuments {
-    fun createDefaults(): List<CarDocument> = listOf(
-        CarDocument(
-            id = "kteo",
-            name = "ΚΤΕΟ",
-            expiryEpochDay = null,
-            renewalMonths = 24,
-            leadDays = 30
-        ),
-        CarDocument(
-            id = "kek",
-            name = "Κάρτα Ελέγχου Καυσαερίων (ΚΕΚ)",
-            expiryEpochDay = null,
-            renewalMonths = 12,
-            leadDays = 30
-        ),
-        CarDocument(
-            id = "insurance",
-            name = "Ασφάλεια αυτοκινήτου",
-            expiryEpochDay = null,
-            renewalMonths = 6,
-            leadDays = 15
-        ),
-        CarDocument(
-            id = "road_tax",
-            name = "Τέλη κυκλοφορίας",
-            expiryEpochDay = null,
-            renewalMonths = 12,
-            leadDays = 30
-        ),
-        CarDocument(
-            id = "lpg_tank",
-            name = "Δεξαμενή υγραερίου (10ετία)",
-            expiryEpochDay = null,
-            renewalMonths = 120,
-            leadDays = 90
-        )
-    )
+    fun createDefaults(): List<CarDocument> = forVehicle(FuelType.PETROL)
+
+    fun forVehicle(fuelType: FuelType): List<CarDocument> {
+        val docs = ArrayList<CarDocument>()
+        docs.add(CarDocument("kteo", "ΚΤΕΟ", null, 24, 30))
+        if (fuelType != FuelType.ELECTRIC) {
+            docs.add(CarDocument("kek", "Κάρτα Ελέγχου Καυσαερίων (ΚΕΚ)", null, 12, 30))
+        }
+        docs.add(CarDocument("insurance", "Ασφάλεια οχήματος", null, 6, 15))
+        docs.add(CarDocument("road_tax", "Τέλη κυκλοφορίας", null, 12, 30))
+        if (fuelType == FuelType.PETROL_LPG) {
+            docs.add(CarDocument("lpg_tank", "Δεξαμενή υγραερίου (10ετία)", null, 120, 90))
+        }
+        return docs
+    }
 }

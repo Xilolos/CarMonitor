@@ -18,9 +18,9 @@ import java.time.ZoneId
 class MaintenanceEvaluatorTest {
 
     @Test
-    fun official4zzFeLpgDefaultsAndDocumentsMatchSchedule() {
-        val defaults = DefaultMaintenanceItems.createDefaults()
-        assertEquals(13, defaults.size)
+    fun petrolLpgDefaultsAndDocumentsMatchSchedule() {
+        val defaults = DefaultMaintenanceItems.forVehicle(FuelType.PETROL_LPG, TimingType.CHAIN)
+        assertEquals(12, defaults.size)
 
         val oil = defaults.first { it.id == "engine_oil" }
         assertEquals(15_000, oil.intervalKm)
@@ -42,7 +42,7 @@ class MaintenanceEvaluatorTest {
         assertEquals(35_000, valves.intervalKm)
         assertEquals(36, valves.intervalMonths)
 
-        val docs = DefaultDocuments.createDefaults()
+        val docs = DefaultDocuments.forVehicle(FuelType.PETROL_LPG)
         assertEquals(5, docs.size)
         val lpgTank = docs.first { it.id == "lpg_tank" }
         assertEquals(120, lpgTank.renewalMonths)
@@ -204,7 +204,7 @@ class MaintenanceEvaluatorTest {
 
     @Test
     fun lpgTankRangeEvaluationAndNotificationCycle() {
-        val uninitialized = LpgTankState()
+        val uninitialized = LpgTankState(enabled = true)
         assertEquals(
             MaintenanceStatus.UNKNOWN,
             MaintenanceEvaluator.evaluateLpgTank(uninitialized, 180_000.0).status
@@ -538,10 +538,14 @@ class MaintenanceEvaluatorTest {
     @Test
     fun vehicleProfileAndAppearanceEnumFallbacks() {
         val defaultProfile = VehicleProfile()
-        assertEquals("Toyota Corolla", defaultProfile.displayName)
-        assertEquals("Toyota Corolla E110 (ZZE111)", defaultProfile.modelSpec)
-        assertEquals("2000", defaultProfile.year)
+        assertEquals(VehicleProfile.DEFAULT_DISPLAY_NAME, defaultProfile.displayName)
+        assertEquals(FuelType.PETROL, defaultProfile.fuelType)
+        assertEquals(TimingType.CHAIN, defaultProfile.timingType)
         assertEquals("", defaultProfile.licensePlate)
+
+        val custom = VehicleProfile(make = "VW", model = "Golf", year = "2020", fuelType = FuelType.DIESEL)
+        assertEquals("VW Golf", custom.resolvedDisplayName())
+        assertEquals("2020 • Diesel", custom.subtitleLine())
 
         assertEquals(ThemeModePref.DARK, ThemeModePref.fromKey("DARK"))
         assertEquals(ThemeModePref.SYSTEM, ThemeModePref.fromKey("unknown"))
@@ -552,6 +556,9 @@ class MaintenanceEvaluatorTest {
 
         assertEquals(SurfaceStylePref.AMOLED, SurfaceStylePref.fromKey("amoled"))
         assertEquals(SurfaceStylePref.CLEAN, SurfaceStylePref.fromKey(""))
+
+        assertEquals(OdometerStyle.OPTITRON, OdometerStyle.fromKey("optitron"))
+        assertEquals(OdometerStyle.MECHANICAL, OdometerStyle.fromKey("invalid"))
     }
 
     @Test

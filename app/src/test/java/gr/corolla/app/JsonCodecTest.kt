@@ -128,8 +128,71 @@ class JsonCodecTest {
         assertEquals(120000.0, decoded.odometerKm, 0.001)
         assertEquals(1, decoded.items.size)
         assertEquals(DefaultDocuments.createDefaults().size, decoded.documents.size)
-        assertEquals("Toyota Corolla", decoded.vehicleProfile.displayName)
+        assertEquals(VehicleProfile.DEFAULT_DISPLAY_NAME, decoded.vehicleProfile.displayName)
         assertEquals(ThemeModePref.SYSTEM, decoded.appearance.themeMode)
+        assertEquals(OdometerStyle.MECHANICAL, decoded.appearance.odometerStyle)
+    }
+
+    @Test
+    fun vehicleProfileMultiCarRoundTripAndLegacyLpgInference() {
+        val evProfile = VehicleProfile(
+            displayName = "Model 3",
+            make = "Tesla",
+            model = "Model 3",
+            year = "2023",
+            fuelType = FuelType.ELECTRIC,
+            timingType = TimingType.NONE
+        )
+        val encodedEv = JsonCodec.encodeVehicleProfile(evProfile)
+        val decodedEv = JsonCodec.decodeVehicleProfile(encodedEv)
+        assertEquals("Tesla", decodedEv.make)
+        assertEquals("Model 3", decodedEv.model)
+        assertEquals(FuelType.ELECTRIC, decodedEv.fuelType)
+        assertEquals(TimingType.NONE, decodedEv.timingType)
+        assertEquals("Model 3", decodedEv.resolvedDisplayName())
+
+        val legacyLpg = """{"displayName":"Toyota Corolla","fuel":"Βενζίνη / Υγραέριο (LPG)"}"""
+        val inferred = JsonCodec.decodeVehicleProfile(legacyLpg)
+        assertEquals(FuelType.PETROL_LPG, inferred.fuelType)
+        assertEquals(TimingType.CHAIN, inferred.timingType)
+
+        val appJson = JsonCodec.encodeAppearance(
+            AppAppearance(odometerStyle = OdometerStyle.DIGITAL_LCD, themeMode = ThemeModePref.DARK)
+        )
+        val decodedApp = JsonCodec.decodeAppearance(appJson)
+        assertEquals(OdometerStyle.DIGITAL_LCD, decodedApp.odometerStyle)
+    }
+
+    @Test
+    fun defaultSchedulesAndDocumentsAdaptToVehicleType() {
+        val petrolChain = DefaultMaintenanceItems.forVehicle(FuelType.PETROL, TimingType.CHAIN)
+        assertTrue(petrolChain.any { it.id == "engine_oil" })
+        assertTrue(petrolChain.none { it.id == "lpg_vapor_filter" })
+        assertTrue(petrolChain.none { it.id == "timing_belt" })
+
+        val dieselBelt = DefaultMaintenanceItems.forVehicle(FuelType.DIESEL, TimingType.BELT)
+        assertTrue(dieselBelt.any { it.id == "diesel_filter" })
+        assertTrue(dieselBelt.any { it.id == "dpf_egr_check" })
+        assertTrue(dieselBelt.any { it.id == "timing_belt" })
+
+        val lpgItems = DefaultMaintenanceItems.forVehicle(FuelType.PETROL_LPG, TimingType.CHAIN)
+        assertTrue(lpgItems.any { it.id == "lpg_vapor_filter" })
+        assertTrue(lpgItems.any { it.id == "lpg_liquid_filter" })
+
+        val hybridItems = DefaultMaintenanceItems.forVehicle(FuelType.HYBRID, TimingType.CHAIN)
+        assertTrue(hybridItems.any { it.id == "hybrid_battery_filter" })
+
+        val evItems = DefaultMaintenanceItems.forVehicle(FuelType.ELECTRIC, TimingType.BELT)
+        assertTrue(evItems.none { it.id == "engine_oil" })
+        assertTrue(evItems.none { it.id == "timing_belt" })
+
+        val evDocs = DefaultDocuments.forVehicle(FuelType.ELECTRIC)
+        assertTrue(evDocs.none { it.id == "kek" })
+        assertTrue(evDocs.none { it.id == "lpg_tank" })
+
+        val lpgDocs = DefaultDocuments.forVehicle(FuelType.PETROL_LPG)
+        assertTrue(lpgDocs.any { it.id == "kek" })
+        assertTrue(lpgDocs.any { it.id == "lpg_tank" })
     }
 
     @Test

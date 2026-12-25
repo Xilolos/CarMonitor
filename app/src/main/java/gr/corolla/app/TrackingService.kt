@@ -537,17 +537,19 @@ class TrackingService : Service() {
 
     private fun idleMessage(): String {
         val btName = prefs.getCarBtName()
+        val carName = prefs.getVehicleProfile().resolvedDisplayName()
         return when {
             !prefs.isTrackingEnabled() -> "Ανενεργό (0% μπαταρία)"
             prefs.getCarBtAddress() == null -> "Σε αναμονή — επιλέξτε συσκευή Bluetooth"
-            else -> "Κοιμάται (0% μπαταρία) • Ξυπνάει με ${btName ?: "Corolla"}"
+            else -> "Κοιμάται (0% μπαταρία) • Ξυπνάει με ${btName ?: carName}"
         }
     }
 
     private fun buildSnapshot(): TrackingSnapshot {
         val btName = prefs.getCarBtName()
+        val carName = prefs.getVehicleProfile().resolvedDisplayName()
         val msg = customStatusOverride ?: when {
-            gpsActive && btConnected -> "Συνδεδεμένο με ${btName ?: "Corolla"} • Καταγραφή GPS"
+            gpsActive && btConnected -> "Συνδεδεμένο με ${btName ?: carName} • Καταγραφή GPS"
             gpsActive && manualDriving -> "Χειροκίνητη καταγραφή GPS ενεργή"
             else -> idleMessage()
         }

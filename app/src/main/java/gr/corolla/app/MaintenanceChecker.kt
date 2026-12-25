@@ -97,9 +97,13 @@ object MaintenanceChecker {
 
         checkMaintenanceItems(context, prefs, odo, todayEpochDay, globalLead)
         checkDocuments(context, prefs, todayEpochDay)
-        checkOilLevel(context, prefs, odo)
+        if (prefs.getVehicleProfile().fuelType.usesEngineOil) {
+            checkOilLevel(context, prefs, odo)
+        }
         checkTiresAndBattery(context, prefs, odo, todayEpochDay)
-        checkLpgTank(context, prefs, odo)
+        if (prefs.getLpgTankState().enabled) {
+            checkLpgTank(context, prefs, odo)
+        }
     }
 
     private fun checkMaintenanceItems(
@@ -179,7 +183,7 @@ object MaintenanceChecker {
                 val posted = NotificationHelper.notifyCarAlert(
                     context = context,
                     key = "oil_level_check",
-                    title = "Έλεγχος στάθμης λαδιού (4ZZ-FE)",
+                    title = "Έλεγχος στάθμης λαδιού",
                     body = "Ελέγξτε τον δείκτη λαδιού και συμπληρώστε αν χρειάζεται."
                 )
                 if (posted) {

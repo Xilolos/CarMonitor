@@ -22,7 +22,11 @@ object BluetoothHelper {
     private val GREEK_LOCALE = Locale("el", "GR")
 
     private val CAR_KEYWORDS = listOf(
-        "car", "corolla", "toyota", "fm", "transmitter", "auto", "handsfree", "carkit", "car kit"
+        "car", "auto", "fm", "transmitter", "handsfree", "carkit", "car kit",
+        "multimedia", "sync", "uconnect", "mycar", "carplay", "android auto",
+        "toyota", "corolla", "yaris", "vw", "volkswagen", "bmw", "audi",
+        "mercedes", "ford", "opel", "peugeot", "renault", "hyundai", "kia",
+        "nissan", "honda", "mazda", "skoda", "seat", "fiat", "suzuki", "volvo", "tesla"
     )
     private val SPEAKER_KEYWORDS = listOf(
         "jbl", "speaker", "sound", "bose", "marshall", "anker", "boom", "srs", "audio", "harman"
