@@ -131,6 +131,7 @@ object JsonCodec {
     }
 
     fun decodeBackup(raw: String): BackupPayload? {
+        if (raw.length > MAX_BACKUP_BYTES) return null
         return try {
             val root = JSONObject(raw)
             if (!root.has("odometerKm") || !root.has("items")) return null
@@ -218,20 +219,24 @@ object JsonCodec {
     private fun arrayToItems(arr: JSONArray): List<MaintenanceItem> {
         val result = ArrayList<MaintenanceItem>(arr.length())
         for (i in 0 until arr.length()) {
-            val obj = arr.getJSONObject(i)
-            result.add(
-                MaintenanceItem(
-                    id = obj.getString("id"),
-                    name = obj.getString("name"),
-                    intervalKm = optNullableInt(obj, "intervalKm"),
-                    intervalMonths = optNullableInt(obj, "intervalMonths"),
-                    lastDoneKm = optNullableDouble(obj, "lastDoneKm"),
-                    lastDoneDateEpochDay = optNullableLong(obj, "lastDoneDateEpochDay"),
-                    leadKmOverride = optNullableInt(obj, "leadKmOverride"),
-                    notifiedSoonCycleKey = optNullableString(obj, "notifiedSoonCycleKey"),
-                    notifiedOverdueCycleKey = optNullableString(obj, "notifiedOverdueCycleKey")
+            try {
+                val obj = arr.getJSONObject(i)
+                result.add(
+                    MaintenanceItem(
+                        id = obj.getString("id"),
+                        name = obj.getString("name"),
+                        intervalKm = optNullableInt(obj, "intervalKm"),
+                        intervalMonths = optNullableInt(obj, "intervalMonths"),
+                        lastDoneKm = optNullableDouble(obj, "lastDoneKm")?.takeIf { it.isFinite() && it >= 0.0 },
+                        lastDoneDateEpochDay = optNullableLong(obj, "lastDoneDateEpochDay"),
+                        leadKmOverride = optNullableInt(obj, "leadKmOverride"),
+                        notifiedSoonCycleKey = optNullableString(obj, "notifiedSoonCycleKey"),
+                        notifiedOverdueCycleKey = optNullableString(obj, "notifiedOverdueCycleKey")
+                    )
                 )
-            )
+            } catch (_: Exception) {
+                // Skip malformed entry instead of dropping the whole list.
+            }
         }
         return result
     }
@@ -256,19 +261,23 @@ object JsonCodec {
     private fun arrayToDocs(arr: JSONArray): List<CarDocument> {
         val result = ArrayList<CarDocument>(arr.length())
         for (i in 0 until arr.length()) {
-            val obj = arr.getJSONObject(i)
-            result.add(
-                CarDocument(
-                    id = obj.getString("id"),
-                    name = obj.getString("name"),
-                    expiryEpochDay = optNullableLong(obj, "expiryEpochDay"),
-                    renewalMonths = optNullableInt(obj, "renewalMonths"),
-                    leadDays = obj.optInt("leadDays", 30).coerceAtLeast(1),
-                    note = obj.optString("note", ""),
-                    notifiedSoonKey = optNullableString(obj, "notifiedSoonKey"),
-                    notifiedOverdueKey = optNullableString(obj, "notifiedOverdueKey")
+            try {
+                val obj = arr.getJSONObject(i)
+                result.add(
+                    CarDocument(
+                        id = obj.getString("id"),
+                        name = obj.getString("name"),
+                        expiryEpochDay = optNullableLong(obj, "expiryEpochDay"),
+                        renewalMonths = optNullableInt(obj, "renewalMonths"),
+                        leadDays = obj.optInt("leadDays", 30).coerceAtLeast(1),
+                        note = obj.optString("note", ""),
+                        notifiedSoonKey = optNullableString(obj, "notifiedSoonKey"),
+                        notifiedOverdueKey = optNullableString(obj, "notifiedOverdueKey")
+                    )
                 )
-            )
+            } catch (_: Exception) {
+                // Skip malformed entry instead of dropping the whole list.
+            }
         }
         return result
     }
@@ -292,18 +301,26 @@ object JsonCodec {
     private fun arrayToServiceLog(arr: JSONArray): List<ServiceLogEntry> {
         val result = ArrayList<ServiceLogEntry>(arr.length())
         for (i in 0 until arr.length()) {
-            val obj = arr.getJSONObject(i)
-            result.add(
-                ServiceLogEntry(
-                    id = obj.getString("id"),
-                    epochDay = obj.getLong("epochDay"),
-                    odometerKm = obj.getDouble("odometerKm"),
-                    title = obj.getString("title"),
-                    costEur = optNullableDouble(obj, "costEur"),
-                    workshop = obj.optString("workshop", ""),
-                    note = obj.optString("note", "")
+            try {
+                val obj = arr.getJSONObject(i)
+                val odo = obj.getDouble("odometerKm")
+                if (!odo.isFinite() || odo < 0.0) continue
+                val cost = optNullableDouble(obj, "costEur")
+                if (cost != null && (!cost.isFinite() || cost < 0.0)) continue
+                result.add(
+                    ServiceLogEntry(
+                        id = obj.getString("id"),
+                        epochDay = obj.getLong("epochDay"),
+                        odometerKm = odo,
+                        title = obj.getString("title"),
+                        costEur = cost,
+                        workshop = obj.optString("workshop", ""),
+                        note = obj.optString("note", "")
+                    )
                 )
-            )
+            } catch (_: Exception) {
+                // Skip malformed entry instead of dropping the whole list.
+            }
         }
         return result
     }
@@ -330,41 +347,98 @@ object JsonCodec {
     private fun arrayToTrips(arr: JSONArray): List<TripRecord> {
         val result = ArrayList<TripRecord>(arr.length())
         for (i in 0 until arr.length()) {
-            val obj = arr.getJSONObject(i)
-            result.add(
-                TripRecord(
-                    id = obj.getString("id"),
-                    startTimeMs = obj.getLong("startTimeMs"),
-                    endTimeMs = obj.getLong("endTimeMs"),
-                    distanceKm = obj.getDouble("distanceKm"),
-                    source = obj.optString("source", "bluetooth"),
-                    maxSpeedKmh = obj.optDouble("maxSpeedKmh", 0.0).coerceAtLeast(0.0),
-                    speedLowKm = obj.optDouble("speedLowKm", 0.0).coerceAtLeast(0.0),
-                    speedMidKm = obj.optDouble("speedMidKm", 0.0).coerceAtLeast(0.0),
-                    speedHighKm = obj.optDouble("speedHighKm", 0.0).coerceAtLeast(0.0),
-                    movingSeconds = obj.optLong("movingSeconds", 0L).coerceAtLeast(0L)
+            try {
+                val obj = arr.getJSONObject(i)
+                val dist = obj.getDouble("distanceKm")
+                if (!dist.isFinite() || dist < 0.0) continue
+                val maxSpeed = safeNonNegDouble(obj, "maxSpeedKmh")
+                val lowKm = safeNonNegDouble(obj, "speedLowKm")
+                val midKm = safeNonNegDouble(obj, "speedMidKm")
+                val highKm = safeNonNegDouble(obj, "speedHighKm")
+                result.add(
+                    TripRecord(
+                        id = obj.getString("id"),
+                        startTimeMs = obj.getLong("startTimeMs"),
+                        endTimeMs = obj.getLong("endTimeMs"),
+                        distanceKm = dist,
+                        source = obj.optString("source", "bluetooth"),
+                        maxSpeedKmh = maxSpeed,
+                        speedLowKm = lowKm,
+                        speedMidKm = midKm,
+                        speedHighKm = highKm,
+                        movingSeconds = obj.optLong("movingSeconds", 0L).coerceAtLeast(0L)
+                    )
                 )
-            )
+            } catch (_: Exception) {
+                // Skip malformed entry instead of dropping the whole list.
+            }
         }
         return result
     }
 
-    private fun parkingToObject(spot: ParkingSpot): JSONObject {
+    private fun objectToParking(obj: JSONObject): ParkingSpot? {
+        val lat = obj.getDouble("latitude")
+        val lon = obj.getDouble("longitude")
+        if (!lat.isFinite() || lat !in -90.0..90.0 || !lon.isFinite() || lon !in -180.0..180.0) {
+            return null
+        }
+        val acc = optNullableDouble(obj, "accuracyM")?.takeIf { it.isFinite() && it >= 0.0 }?.toFloat()
+        return ParkingSpot(
+            latitude = lat,
+            longitude = lon,
+            timestampMs = obj.getLong("timestampMs"),
+            accuracyM = acc
+        )
+    }
+
+    fun encodeActiveTripCheckpoint(cp: ActiveTripCheckpoint): String {
         return JSONObject().apply {
-            put("latitude", spot.latitude)
-            put("longitude", spot.longitude)
-            put("timestampMs", spot.timestampMs)
-            spot.accuracyM?.let { put("accuracyM", it.toDouble()) }
+            put("startTimeMs", cp.startTimeMs)
+            put("lastUpdateMs", cp.lastUpdateMs)
+            put("distanceKm", cp.distanceKm)
+            put("source", cp.source)
+            put("maxSpeedKmh", cp.maxSpeedKmh)
+            put("speedLowKm", cp.speedLowKm)
+            put("speedMidKm", cp.speedMidKm)
+            put("speedHighKm", cp.speedHighKm)
+            put("movingSeconds", cp.movingSeconds)
+            cp.lastLat?.let { put("lastLat", it) }
+            cp.lastLon?.let { put("lastLon", it) }
+            cp.lastAccM?.let { put("lastAccM", it.toDouble()) }
+        }.toString()
+    }
+
+    fun decodeActiveTripCheckpoint(raw: String?): ActiveTripCheckpoint? {
+        if (raw.isNullOrBlank()) return null
+        return try {
+            val obj = JSONObject(raw)
+            val dist = obj.getDouble("distanceKm")
+            if (!dist.isFinite() || dist < 0.0) return null
+            val lat = optNullableDouble(obj, "lastLat")?.takeIf { it.isFinite() && it in -90.0..90.0 }
+            val lon = optNullableDouble(obj, "lastLon")?.takeIf { it.isFinite() && it in -180.0..180.0 }
+            val acc = optNullableDouble(obj, "lastAccM")?.takeIf { it.isFinite() && it >= 0.0 }?.toFloat()
+            ActiveTripCheckpoint(
+                startTimeMs = obj.getLong("startTimeMs"),
+                lastUpdateMs = obj.getLong("lastUpdateMs"),
+                distanceKm = dist,
+                source = obj.optString("source", "bluetooth"),
+                maxSpeedKmh = safeNonNegDouble(obj, "maxSpeedKmh"),
+                speedLowKm = safeNonNegDouble(obj, "speedLowKm"),
+                speedMidKm = safeNonNegDouble(obj, "speedMidKm"),
+                speedHighKm = safeNonNegDouble(obj, "speedHighKm"),
+                movingSeconds = obj.optLong("movingSeconds", 0L).coerceAtLeast(0L),
+                lastLat = if (lat != null && lon != null) lat else null,
+                lastLon = if (lat != null && lon != null) lon else null,
+                lastAccM = if (lat != null && lon != null) acc else null
+            )
+        } catch (_: Exception) {
+            null
         }
     }
 
-    private fun objectToParking(obj: JSONObject): ParkingSpot {
-        return ParkingSpot(
-            latitude = obj.getDouble("latitude"),
-            longitude = obj.getDouble("longitude"),
-            timestampMs = obj.getLong("timestampMs"),
-            accuracyM = optNullableDouble(obj, "accuracyM")?.toFloat()
-        )
+    private fun safeNonNegDouble(obj: JSONObject, key: String): Double {
+        val v = obj.optDouble(key, 0.0)
+        return if (v.isFinite() && v >= 0.0) v else 0.0
     }
 
     private fun oilStateToObject(state: OilCheckState): JSONObject {
@@ -392,16 +466,23 @@ object JsonCodec {
         if (obj.has("topUps") && !obj.isNull("topUps")) {
             val arr = obj.getJSONArray("topUps")
             for (i in 0 until arr.length()) {
-                val t = arr.getJSONObject(i)
-                topUps.add(
-                    OilTopUp(
-                        id = t.getString("id"),
-                        epochDay = t.getLong("epochDay"),
-                        odometerKm = t.getDouble("odometerKm"),
-                        liters = t.getDouble("liters"),
-                        note = t.optString("note", "")
+                try {
+                    val t = arr.getJSONObject(i)
+                    val odo = t.getDouble("odometerKm")
+                    val liters = t.getDouble("liters")
+                    if (!odo.isFinite() || odo < 0.0 || !liters.isFinite() || liters < 0.0) continue
+                    topUps.add(
+                        OilTopUp(
+                            id = t.getString("id"),
+                            epochDay = t.getLong("epochDay"),
+                            odometerKm = odo,
+                            liters = liters,
+                            note = t.optString("note", "")
+                        )
                     )
-                )
+                } catch (_: Exception) {
+                    // Skip malformed entry instead of dropping all top-ups.
+                }
             }
         }
         return OilCheckState(
@@ -563,4 +644,15 @@ object JsonCodec {
 
     private fun optNullableString(obj: JSONObject, key: String): String? =
         if (obj.has(key) && !obj.isNull(key)) obj.getString(key) else null
+
+    private fun parkingToObject(spot: ParkingSpot): JSONObject {
+        return JSONObject().apply {
+            put("latitude", spot.latitude)
+            put("longitude", spot.longitude)
+            put("timestampMs", spot.timestampMs)
+            spot.accuracyM?.let { put("accuracyM", it.toDouble()) }
+        }
+    }
+
+    const val MAX_BACKUP_BYTES = 10_000_000
 }

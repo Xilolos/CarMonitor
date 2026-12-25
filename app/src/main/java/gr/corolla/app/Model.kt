@@ -54,6 +54,21 @@ data class ParkingSpot(
     val accuracyM: Float?
 )
 
+data class ActiveTripCheckpoint(
+    val startTimeMs: Long,
+    val lastUpdateMs: Long,
+    val distanceKm: Double,
+    val source: String,
+    val maxSpeedKmh: Double = 0.0,
+    val speedLowKm: Double = 0.0,
+    val speedMidKm: Double = 0.0,
+    val speedHighKm: Double = 0.0,
+    val movingSeconds: Long = 0L,
+    val lastLat: Double? = null,
+    val lastLon: Double? = null,
+    val lastAccM: Float? = null
+)
+
 enum class TripSpeedZone {
     LOW,
     MID,

@@ -56,6 +56,10 @@ class TrackingService : Service() {
     private var lastGoodLat: Double? = null
     private var lastGoodLon: Double? = null
     private var lastGoodAccM: Float? = null
+    private var lastMaintenanceCheckMs = 0L
+    private var lastMaintenanceCheckTripKm = 0.0
+    private var lastCheckpointMs = 0L
+    private var lastCheckpointTripKm = 0.0
 
     private val btReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent?) {
@@ -68,7 +72,6 @@ class TrackingService : Service() {
                     if (!addr.equals(targetAddress, ignoreCase = true)) return
 
                     btConnected = true
-                    NotificationHelper.cancelDrivePrompt(this@TrackingService)
                     updateStateAndNotification()
                 }
 
@@ -82,7 +85,6 @@ class TrackingService : Service() {
                     if (!addr.equals(targetAddress, ignoreCase = true)) return
 
                     btConnected = true
-                    NotificationHelper.cancelDrivePrompt(this@TrackingService)
                     updateStateAndNotification()
                 }
 
@@ -164,12 +166,32 @@ class TrackingService : Service() {
                 }
                 if (dtSec in 0.5..120.0) {
                     tripMovingSeconds += dtSec.roundToLong()
+                } else if (dtSec > 120.0 && segKmh >= 5.0) {
+                    val estimatedMoveSec = ((deltaKm / segKmh) * 3600.0).roundToLong()
+                    tripMovingSeconds += estimatedMoveSec.coerceIn(1L, dtSec.roundToLong())
                 }
 
                 val updatedOdo = prefs.addOdometerDelta(deltaKm)
                 currentTripKm += deltaKm
                 TrackingState.notifyOdometerChanged(updatedOdo)
-                MaintenanceChecker.checkAndNotify(this@TrackingService)
+
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastMaintenanceCheckMs >= MAINTENANCE_CHECK_INTERVAL_MS ||
+                    currentTripKm - lastMaintenanceCheckTripKm >= MAINTENANCE_CHECK_DELTA_KM
+                ) {
+                    lastMaintenanceCheckMs = nowMs
+                    lastMaintenanceCheckTripKm = currentTripKm
+                    val appCtx = applicationContext
+                    AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(appCtx) }
+                }
+
+                if (nowMs - lastCheckpointMs >= CHECKPOINT_INTERVAL_MS ||
+                    currentTripKm - lastCheckpointTripKm >= CHECKPOINT_DELTA_KM
+                ) {
+                    lastCheckpointMs = nowMs
+                    lastCheckpointTripKm = currentTripKm
+                    saveCheckpointAsync(nowMs)
+                }
             }
             updateStateAndNotification()
         }
@@ -253,18 +275,18 @@ class TrackingService : Service() {
                 btConnected = true
                 customStatusOverride = null
                 prefs.setLastAutoStartIssue(null)
-                NotificationHelper.cancelDrivePrompt(this)
                 startGpsIfNeeded(resetTripIfInactive = true)
-                MaintenanceChecker.checkAndNotify(this)
+                val appCtx = applicationContext
+                AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(appCtx) }
                 updateStateAndNotification()
             }
 
             ACTION_MANUAL_START -> {
                 manualDriving = true
                 customStatusOverride = null
-                NotificationHelper.cancelDrivePrompt(this)
                 startGpsIfNeeded(resetTripIfInactive = true)
-                MaintenanceChecker.checkAndNotify(this)
+                val appCtx = applicationContext
+                AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(appCtx) }
                 updateStateAndNotification()
             }
         }
@@ -350,7 +372,7 @@ class TrackingService : Service() {
         }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(btReceiver, filter, Context.RECEIVER_EXPORTED)
+                registerReceiver(btReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
             } else {
                 registerReceiver(btReceiver, filter)
             }
@@ -394,6 +416,10 @@ class TrackingService : Service() {
             lastGoodLat = null
             lastGoodLon = null
             lastGoodAccM = null
+            lastMaintenanceCheckMs = 0L
+            lastMaintenanceCheckTripKm = 0.0
+            lastCheckpointMs = System.currentTimeMillis()
+            lastCheckpointTripKm = 0.0
         }
         distanceFilter.reset()
 
@@ -464,6 +490,10 @@ class TrackingService : Service() {
             if (dataChanged) {
                 TrackingState.notifyDataChanged()
             }
+            val appCtx = applicationContext
+            AppExecutors.io.execute {
+                PrefsRepository(appCtx).saveActiveTripCheckpoint(null)
+            }
         }
         gpsActive = false
         distanceFilter.reset()
@@ -477,6 +507,32 @@ class TrackingService : Service() {
         lastGoodLat = null
         lastGoodLon = null
         lastGoodAccM = null
+        lastMaintenanceCheckMs = 0L
+        lastMaintenanceCheckTripKm = 0.0
+        lastCheckpointMs = 0L
+        lastCheckpointTripKm = 0.0
+    }
+
+    private fun saveCheckpointAsync(nowMs: Long) {
+        if (driveStartTimeMs <= 0L) return
+        val checkpoint = ActiveTripCheckpoint(
+            startTimeMs = driveStartTimeMs,
+            lastUpdateMs = nowMs,
+            distanceKm = currentTripKm,
+            source = driveSource,
+            maxSpeedKmh = tripMaxSpeedKmh,
+            speedLowKm = tripSpeedLowKm,
+            speedMidKm = tripSpeedMidKm,
+            speedHighKm = tripSpeedHighKm,
+            movingSeconds = tripMovingSeconds,
+            lastLat = lastGoodLat,
+            lastLon = lastGoodLon,
+            lastAccM = lastGoodAccM
+        )
+        val appCtx = applicationContext
+        AppExecutors.io.execute {
+            PrefsRepository(appCtx).saveActiveTripCheckpoint(checkpoint)
+        }
     }
 
     private fun idleMessage(): String {
@@ -545,6 +601,10 @@ class TrackingService : Service() {
         const val ACTION_STOP_DRIVE = "gr.corolla.app.ACTION_STOP_DRIVE"
 
         private const val GPS_MIN_TIME_MS = 3000L
+        private const val MAINTENANCE_CHECK_INTERVAL_MS = 60_000L
+        private const val MAINTENANCE_CHECK_DELTA_KM = 1.0
+        private const val CHECKPOINT_INTERVAL_MS = 30_000L
+        private const val CHECKPOINT_DELTA_KM = 0.5
 
         fun startSafely(context: Context, action: String): Boolean {
             if (!PermissionHelper.hasFineLocation(context)) {

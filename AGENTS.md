@@ -13,15 +13,15 @@
 
 | Property | Value |
 | --- | --- |
-| Project root | `D:\Έγγραφα\Designs\AI\CorollaApp` |
-| `applicationId` / `namespace` | `gr.corolla.app` |
-| App name | `Toyota Corolla` (`res/values/strings.xml`) |
-| Current version | `versionCode = 7`, `versionName = "1.4.0"` (`app/build.gradle.kts`) |
+| Project root | `/Users/giannis/Documents/Code/CorollaApp` (repo: `https://github.com/Xilolos/CarMonitor`) |
+| `applicationId` / `namespace` | Release: `gr.corolla.app` • Debug: `gr.corolla.app.debug` (namespace: `gr.corolla.app`) |
+| App name | Release: `Toyota Corolla` (`app/src/main/res/values/strings.xml`) • Debug: `CarMonitor Debug` (`app/src/debug/res/values/strings.xml`) |
+| Current version | `versionCode = 8`, `versionName = "1.5.0"` (Debug suffix `-debug`) (`app/build.gradle.kts`) |
 | SDK versions | `minSdk = 29`, `targetSdk = 34`, `compileSdk = 34` |
 | Toolchain | AGP `8.5.2`, Kotlin `1.9.24`, Gradle `8.7`, JDK `17` |
 | Gradle flags | `org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8`, `android.overridePathCheck=true`, `android.nonTransitiveRClass=true` |
 | Runtime dependencies | **NONE** — strictly pure Android framework APIs only |
-| Test dependencies | `junit:junit:4.13.2` only |
+| Test dependencies | `junit:junit:4.13.2`, `org.json:json:20240303` (test-only) |
 
 ### Strict Architectural Rules
 - **NO AndroidX, NO Jetpack Compose, NO Material Components, NO `res/layout/` XML layouts.**
@@ -30,90 +30,86 @@
 
 ---
 
-## 2. Build, Unit Tests & Windows NTFS Junction Workflow
+## 2. Build, Unit Tests & Local Toolchain
 
-### Local Toolchain Paths (Windows)
-- `JAVA_HOME`: `C:\Users\kouno\AppData\Local\Android\jdk-17`
-- `ANDROID_HOME` / `ANDROID_SDK_ROOT`: `C:\Users\kouno\AppData\Local\Android\Sdk`
-- `GRADLE_USER_HOME`: `C:\Users\kouno\AppData\Local\Android\gradle-home`
-- Gradle binary: `C:\Users\kouno\AppData\Local\Android\gradle-8.7\bin\gradle.bat`
-
-### Critical Windows Path Pitfall
-The project resides under a **non-ASCII Greek path** (`D:\Έγγραφα\Designs\AI\CorollaApp`), while `gradle.properties` sets `-Dfile.encoding=UTF-8`. Running Gradle directly from `D:\Έγγραφα\...` causes Windows `java.exe` `@argfile` encoding issues and `ClassNotFoundException` during `testDebugUnitTest`.
-
-**Always run Gradle through a temporary ASCII NTFS junction** and delete it in `finally` using **`cmd /c rmdir`** (**NEVER** `Remove-Item -Recurse`, which would destroy the target directory):
-
-```powershell
-$ErrorActionPreference = 'Stop'
-$link = 'C:\Users\kouno\AppData\Local\Temp\CorollaBuildLink'
-$target = 'D:\Έγγραφα\Designs\AI\CorollaApp'
-$env:JAVA_HOME = 'C:\Users\kouno\AppData\Local\Android\jdk-17'
-$env:ANDROID_HOME = 'C:\Users\kouno\AppData\Local\Android\Sdk'
-$env:ANDROID_SDK_ROOT = 'C:\Users\kouno\AppData\Local\Android\Sdk'
-$env:GRADLE_USER_HOME = 'C:\Users\kouno\AppData\Local\Android\gradle-home'
-try {
-    if (Test-Path $link) { cmd /c rmdir "$link" }
-    cmd /c mklink /J "$link" "$target" | Out-Host
-    & 'C:\Users\kouno\AppData\Local\Android\gradle-8.7\bin\gradle.bat' -p $link clean testDebugUnitTest assembleDebug --offline --no-daemon --console=plain
-    $gradleExit = $LASTEXITCODE
-    if ($gradleExit -ne 0) { exit $gradleExit }
-} finally {
-    if (Test-Path $link) { cmd /c rmdir "$link" }
-}
-Write-Host "Junction remaining:" (Test-Path $link)
+### Local Toolchain Paths (macOS)
+- `JAVA_HOME`: `/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home` (required — Gradle 8.7 / AGP 8.5.2 needs JDK 17)
+- `ANDROID_HOME` / `ANDROID_SDK_ROOT`: `/Users/giannis/Library/Android/sdk` (`platforms/android-34`, `build-tools/34.0.0` installed)
+- Local config (gitignored): `local.properties` (`sdk.dir=/Users/giannis/Library/Android/sdk`)
+- Release signing (gitignored): `keystore.properties` pointing to `~/.android/carmonitor-release.jks` (alias `carmonitor`)
+- Build command:
+```bash
+export JAVA_HOME="/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
+export ANDROID_HOME="/Users/giannis/Library/Android/sdk"
+export ANDROID_SDK_ROOT="/Users/giannis/Library/Android/sdk"
+./gradlew testDebugUnitTest assembleDebug assembleRelease --no-daemon --console=plain
 ```
 
+### Legacy Windows Note
+If building on Windows under a non-ASCII path (e.g. `D:\Έγγραφα\...`), run Gradle through a temporary ASCII NTFS junction (`cmd /c mklink /J ...`) and remove it with `cmd /c rmdir` (never `Remove-Item -Recurse`).
+
 ### Latest Verified Build & Test Status (2026-12-25)
-- Command: `clean testDebugUnitTest assembleDebug --offline --no-daemon --console=plain` -> **BUILD SUCCESSFUL** (`Junction remaining: False`).
-- Unit tests: **27/27 passed** (`0` failures, `0` errors, `0` skipped):
+- Command: `testDebugUnitTest assembleDebug assembleRelease --no-daemon --console=plain` -> **BUILD SUCCESSFUL** (0 Kotlin warnings).
+- Unit tests: **36/36 passed** (`0` failures, `0` errors, `0` skipped):
+  - `app/build/test-results/testDebugUnitTest/TEST-gr.corolla.app.AppUpdaterTest.xml`: **4/4**
   - `app/build/test-results/testDebugUnitTest/TEST-gr.corolla.app.DistanceFilterTest.xml`: **4/4**
+  - `app/build/test-results/testDebugUnitTest/TEST-gr.corolla.app.JsonCodecTest.xml`: **5/5**
   - `app/build/test-results/testDebugUnitTest/TEST-gr.corolla.app.MaintenanceEvaluatorTest.xml`: **23/23**
-- Output APK: `app/build/outputs/apk/debug/app-debug.apk` (`2,973,831` bytes, `versionCode = 7`, `versionName = "1.4.0"`, metadata in `app/build/outputs/apk/debug/output-metadata.json`).
-- Harmless known warning: `AppDialogs.kt:1183:32 Variable 'ignoreHexWatcher' initializer is redundant`.
+- Output APKs (both verified with `apksigner verify`):
+  - Debug: `app/build/outputs/apk/debug/app-debug.apk` / `CarMonitor-v1.5.0-debug.apk` (`3,746,423` bytes, `gr.corolla.app.debug`, `versionCode = 8`, `versionName = "1.5.0-debug"`).
+  - Release (R8 minified + resource shrunk + signed): `app/build/outputs/apk/release/app-release.apk` / `CarMonitor-v1.5.0-release.apk` (`330,969` bytes, `gr.corolla.app`, `versionCode = 8`, `versionName = "1.5.0"`).
 
 ---
 
 ## 3. Complete File Map
 
-### Kotlin Sources (`app/src/main/java/gr/corolla/app/` — 23 files)
+### Kotlin Sources (`app/src/main/java/gr/corolla/app/` — 26 files)
 | File | Responsibility |
 | --- | --- |
-| `CorollaApp.kt` | `Application` entry point: ensures notification channels, seeds defaults, and syncs maintenance alarm schedule on process start. |
-| `MainActivity.kt` | Single-activity UI (`Όχημα`, `Σέρβις`, `Διαδρομές`, `Φάκελος`), dynamic theme application (`setTheme` before `super.onCreate`), `onSaveInstanceState` tab/chart/anchor/scope restoration, header vehicle menu trigger, permissions setup card, Bluetooth picker trigger, Companion association, SAF backup export/import (`recreate()` on restore), and `onResume` check for already-connected Bluetooth. |
-| `AppDialogs.kt` | All modal dialogs: 6-wheel rotary mechanical odometer (`NumberPicker` + keyboard toggle), maintenance item editor & mark-done, oil top-up, separate Tires & 12V Battery settings (with tire replacement notification toggle/thresholds), New Tire Set dialog, `showVehicleInfoDialog`, `showEditVehicleProfileDialog`, `showAppearanceDialog` (with live preview, mode/surface/presets/custom HEX), LPG "km πριν" dialog (`0/100/200/300` buttons), document editor, service log editor, OEM Bluetooth picker dialog, `pickPastDate` (clamped at today), theme-aware `pickDate`, and `showTripDetailDialog`. |
-| `Model.kt` | Pure data models & enums: `MaintenanceStatus`, `MaintenanceItem`, `ItemEvaluation`, `TrackingSnapshot`, `ParkingSpot`, `TripSpeedZone`, `TripRouteType`, `TripViewPeriod`, `TripRecord` (with speed/moving telemetry & `routeType()`/`effectiveSpeedZones()`), `OilTopUp`, `OilCheckState`, `OilCheckEvaluation`, `TireBatteryState` (with configurable replacement alert fields & `tireReplacementCycleKey()`), `TireBatteryEvaluation`, `CarDocument`, `DocumentEvaluation`, `ServiceLogEntry`, `TripChartBucket`, `TripStats`, `BackupPreview`, `LpgTankState`, `LpgTankEvaluation`, `VehicleProfile`, `ThemeModePref`, `AccentPreset`, `SurfaceStylePref`, `AppAppearance`, `DefaultMaintenanceItems`, `DefaultDocuments`. |
-| `PrefsRepository.kt` | Thread-safe `SharedPreferences` (`corolla_e110_prefs`) repository for odometer, BT device, tracking flag, permissions-card visibility, `lastAutoStartIssue`, items, documents, service log, trips (capped at `MAX_TRIPS_STORED = 500`), parking spot, oil check, tire/battery, LPG tank, vehicle profile, appearance, and full JSON backup export/preview/import. |
-| `JsonCodec.kt` | Backwards-compatible `org.json` encoder/decoder for `BackupPayload` and every persisted object (`opt*` defaults on missing keys so older backups keep working). |
-| `UiTheme.kt` | Pure Kotlin bit-math color helpers (`parseHexColor`, `formatHexColor`, `contrastTextColor`, `blendColor`, `brightenColor`), `ThemePalette`, `resolvePalette(systemIsDark, appearance)`, `palette(context)` / `palette(context, appearance)`, `styleSwitch`, cards, buttons, badges, ripple drawables, dividers, and theme-aware `AlertDialog.Builder`. |
-| `TripChartView.kt` | Custom `Canvas` bar chart supporting empty-period centered messages, dynamic sizing for dense bars (`>= 10`, e.g., 12 months in Year view), dynamic peak bar color via `UiTheme.brightenColor(palette.accent, 0.18f)`, configurable axis `highlightIndex`, and `onBucketClick` touch hit-testing (`onTouchEvent` + `performClick`). |
-| `MaintenanceEvaluator.kt` | Pure JVM-testable business logic: maintenance/document/oil/tire/battery/LPG evaluation, `classifySpeedZone`, `formatTireReplacementAlert`, rich `analyzeTrips`, legacy chart/filter helpers (`buildLast7DaysTripBuckets`, `buildLast4WeeksTripBuckets`, `buildLast6MonthsTripBuckets`, `buildWeekdayTripBuckets`, `filterTripsByPeriod`), navigable period helpers (`shiftTripAnchorDate`, `canStepForward`, `tripsInSelectedPeriod`, `buildDayTripsBuckets`, `buildWeekDailyBuckets`, `buildMonthSpanBuckets`, `buildYearMonthlyBuckets`, `formatPeriodNavigatorLabel`, `greekFullMonthName`, `greekFullWeekdayName`), odometer digit split/combine, and Greek formatting helpers. |
-| `MaintenanceChecker.kt` | Pure decision functions (`decideAction`, `decideDocumentAction`, `decideLpgAction`, `decideTireReplacementAction`) and `checkAndNotify` posting deduped alerts for maintenance items, documents, oil check, **separate tire replacement (`"tires_replacement"`) vs rotation (`"tires_rotation"`)**, 12V battery (`"battery12v"`), and LPG refuel (`"lpg_refuel"`). |
-| `MaintenanceAlarmScheduler.kt` | Lightweight 6-hour batched `setInexactRepeating` alarm that **always** stays scheduled (even when Bluetooth GPS auto-tracking is off) so age/date-based reminders fire. |
+| `CorollaApp.kt` | `Application` entry point: ensures notification channels, seeds defaults, syncs maintenance alarm schedule, and recovers any interrupted trip checkpoint on `AppExecutors.io`. |
+| `AppExecutors.kt` | Single background IO executor (`CarMonitor-IO`) and main-thread dispatcher (`runOnMain`). |
+| `AppUpdater.kt` | Pure-framework GitHub Releases auto-updater (`UpdateChannel.DEBUG` / `RELEASE`, `parseVersionCodeFromBody`, `parseSemVer`, `isRemoteNewer`, `selectLatestReleaseForChannel`), throttled HTTPS check (6h), redirect-safe HTTPS APK download with ZIP/APK magic validation, and `PackageInstaller` session commit. |
+| `UpdateInstallReceiver.kt` | Unexported `BroadcastReceiver` handling `PackageInstaller.EXTRA_STATUS` (`STATUS_PENDING_USER_ACTION` sanitized intent launch, success/conflict/storage/aborted Greek feedback). |
+| `MainActivity.kt` | Single-activity UI (`Όχημα`, `Σέρβις`, `Διαδρομές`, `Φάκελος`), dynamic theme application, `onSaveInstanceState` restoration, header vehicle menu trigger, permissions setup card, Bluetooth picker trigger, Companion association, async SAF backup export/import on `AppExecutors.io`, lazy `maintenanceTabDirty` refresh, throttled auto-update check on `onResume`, and Tab 4 **«Εφαρμογή & Ενημερώσεις»** card. |
+| `AppDialogs.kt` | All modal dialogs including 6-wheel odometer, maintenance/oil/tires/battery/LPG editors, `showVehicleInfoDialog` (with app version & channel), `showEditVehicleProfileDialog`, `showAppearanceDialog`, `showUpdateAvailableDialog` (with unknown-app-sources check + download progress dialog), BT picker, date pickers, and `showTripDetailDialog`. |
+| `Model.kt` | Pure data models & enums including `ActiveTripCheckpoint`, `MaintenanceItem`, `TripRecord`, `OilCheckState`, `TireBatteryState`, `CarDocument`, `ServiceLogEntry`, `LpgTankState`, `VehicleProfile`, `AppAppearance`, `DefaultMaintenanceItems`, `DefaultDocuments`. |
+| `PrefsRepository.kt` | Thread-safe (`synchronized(LOCK)` throughout) `SharedPreferences` (`corolla_e110_prefs`) repository including odometer, BT, items, docs, service log, trips (max 500), parking, oil, tires/battery, LPG, profile, appearance, `lastUpdateCheckMs`, `skippedUpdateTag`, `activeTripCheckpoint` + `recoverInterruptedTripIfAny()`, and backup export/preview/import. |
+| `JsonCodec.kt` | Backwards-compatible, per-item fault-tolerant `org.json` encoder/decoder with finite/range numeric validation, `MAX_BACKUP_BYTES = 10_000_000`, and `ActiveTripCheckpoint` encode/decode. |
+| `UiTheme.kt` | Pure Kotlin bit-math color helpers, `ThemePalette`, `resolvePalette`, cards, buttons, badges, ripples, switches, dividers, and theme-aware `AlertDialog.Builder`. |
+| `TripChartView.kt` | Custom `Canvas` bar chart with empty-period message, dense-bar sizing, dynamic peak highlight, and bar hit-testing (`onBucketClick`). |
+| `MaintenanceEvaluator.kt` | Pure JVM-testable business logic: evaluations, speed zones, trip analytics, navigable period helpers, odometer digit split/combine, and Greek formatting. |
+| `MaintenanceChecker.kt` | Pure decision functions and `checkAndNotify` posting deduped alerts for maintenance, documents, oil check, tire replacement (`"tires_replacement"`) vs rotation (`"tires_rotation"`), 12V battery, and LPG refuel. |
+| `MaintenanceAlarmScheduler.kt` | Always-active 6-hour batched `setInexactRepeating` alarm. |
 | `MaintenanceAlarmReceiver.kt` | Broadcast receiver invoking `MaintenanceChecker.checkAndNotify(context)`. |
-| `NotificationHelper.kt` | Notification channels (`corolla_tracking`, `corolla_maintenance`, `corolla_drive_wake`), ongoing service notification (title `"Οδόμετρο: ... km"`, body `"Σύνολο: ... km • Διαδρομή: +... km"`), and alert poster helpers. (`notifyDrivePrompt` remains in code unused by auto-start.) |
-| `TrackingService.kt` | Foreground location service (`foregroundServiceType="location"`): listens for `ACL_CONNECTED`, `ACL_DISCONNECTED`, `A2DP`/`HEADSET` `STATE_CONNECTED`, and `BluetoothAdapter.ACTION_STATE_CHANGED`; filters GPS via `DistanceFilter`; updates odometer; records `maxSpeedKmh`, `speedLowKm`/`MidKm`/`HighKm`, and `movingSeconds`; saves parking spot and trips (`>= 0.1 km`) on stop; catches `Throwable` on `startForeground` and persists diagnostic reason to `lastAutoStartIssue` (no confirmation prompt). |
-| `TrackingState.kt` | In-memory live snapshot state & UI listener hub (`isUiForeground`, `current`, `onStateChanged`, `onOdometerUpdated`, `onDataChanged`). |
+| `NotificationHelper.kt` | Notification channels (`corolla_tracking`, `corolla_maintenance`), non-overlapping ID buckets (`maintenanceNotifId` `100k–199k`, `carAlertNotifId` `200k–299k`), ongoing service notification, and alert posters. |
+| `TrackingService.kt` | Foreground location service (`foregroundServiceType="location"`): dynamic BT receiver with `RECEIVER_NOT_EXPORTED` on API 33+, `DistanceFilter`, tunnel `movingSeconds` estimation, throttled async `MaintenanceChecker` (60s / 1 km), periodic `ActiveTripCheckpoint` saves (30s / 0.5 km), parking spot & trip saving on stop. |
+| `TrackingState.kt` | In-memory live snapshot state & UI listener hub (`current`, `onStateChanged`, `onOdometerUpdated`, `onDataChanged`). |
 | `DistanceFilter.kt` | GPS noise rejection (`maxAccuracyM = 40f`, `minMovementM = 20f`, `maxSpeedMps = 70.0`), haversine helper, delta km calculation. |
-| `BluetoothHelper.kt` | Unfiltered bonded-device discovery, device type classification/sorting (`Αυτοκίνητο`, `Ήχος / Ηχείο`, `Ακουστικά`, `Αυτοκίνητο / FM`, `Bluetooth`), sync GATT + hidden `isConnected()` checks, async `A2DP`/`HEADSET` profile proxy queries, and pure `parseConnectionEvent(action, profileState)`. |
-| `BluetoothWakeReceiver.kt` | Exported manifest receiver for `ACL_CONNECTED`, `ACL_DISCONNECTED`, `A2DP`, and `HEADSET` `CONNECTION_STATE_CHANGED`, delegating via `BluetoothHelper.parseConnectionEvent`. |
-| `CarCompanionService.kt` | Android 12+ `CompanionDeviceService` calling `CarConnectionHandler.onCarConnected` / `onCarDisconnected`. |
-| `CompanionHelper.kt` | `CompanionDeviceManager` presence observation helpers (`startObserving`, `stopObservingAll`, `syncObservation`). |
-| `CarConnectionHandler.kt` | Pure `buildAutoStartBlockReason` diagnostics, `onCarConnected` (claims FGS start window **first** before `MaintenanceChecker`, no `notifyDrivePrompt`), `onCarDisconnected`, and `startIfCarAlreadyConnected`. |
-| `BootReceiver.kt` | Handles `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED`: always syncs alarm & checks maintenance; if tracking enabled also syncs Companion observation and calls `startIfCarAlreadyConnected`. |
-| `PermissionHelper.kt` | Permission checks (`ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `ACCESS_BACKGROUND_LOCATION`, `BLUETOOTH_CONNECT`, `POST_NOTIFICATIONS`), `isIgnoringBatteryOptimizations`, `isReadyForSilentAutoStart`, and Settings intents (`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, `ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`, `ACTION_APPLICATION_DETAILS_SETTINGS`). |
+| `BluetoothHelper.kt` | Unfiltered bonded-device discovery, classification/sorting, sync GATT + hidden `isConnected()`, async `A2DP`/`HEADSET` profile queries, and pure `parseConnectionEvent`. |
+| `BluetoothWakeReceiver.kt` | Exported manifest receiver for `ACL_CONNECTED`, `ACL_DISCONNECTED`, `A2DP`, and `HEADSET` `CONNECTION_STATE_CHANGED`. |
+| `CarCompanionService.kt` | Android 12+ `CompanionDeviceService` delegating to `CarConnectionHandler`. |
+| `CompanionHelper.kt` | `CompanionDeviceManager` presence observation helpers. |
+| `CarConnectionHandler.kt` | Pure `buildAutoStartBlockReason` diagnostics, `onCarConnected` (claims FGS start window first, async `MaintenanceChecker`), `onCarDisconnected`, and `startIfCarAlreadyConnected`. |
+| `BootReceiver.kt` | Handles `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED`. |
+| `PermissionHelper.kt` | Runtime permission, battery optimization, and Settings intent helpers. |
 
-### Resources (`app/src/main/res/` — 9 files)
-- `drawable/ic_launcher_background.xml`, `drawable/ic_launcher_foreground.xml`, `drawable/ic_launcher_monochrome.xml`, `drawable/ic_notification.xml` — pure Toyota emblem styling (no red stripe/outer ring).
-- `mipmap-anydpi-v26/ic_launcher.xml`, `mipmap-anydpi-v26/ic_launcher_round.xml`.
-- `values/strings.xml`, `values/styles.xml` (`AppTheme`, `AppTheme.Light`, `AppTheme.Dark`), `values-night/styles.xml` (`AppTheme`).
+### Resources & Config
+- `app/src/main/res/`: adaptive launcher icons, notification vector icon, `strings.xml`, `values/styles.xml`, `values-night/styles.xml`.
+- `app/src/debug/res/values/strings.xml`: debug label `CarMonitor Debug`.
+- `app/proguard-rules.pro`: R8 rules for Release build (`isMinifyEnabled = true`, `isShrinkResources = true`).
+- `.github/workflows/android-build.yml`: GitHub Actions CI (unit tests + Debug APK artifact + tag-triggered GitHub Releases).
+- `skills/`: 7 official Android CLI skills (`anr-audit-and-fix`, `android-intent-security`, `android-permissions-security`, `android-profiler`, `play-policy-insights`, `r8-analyzer`, `testing-setup`).
 
 ### Manifest (`app/src/main/AndroidManifest.xml`)
-- Permissions: `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `ACCESS_BACKGROUND_LOCATION`, `BLUETOOTH` (maxSdk 30), `BLUETOOTH_ADMIN` (maxSdk 30), `BLUETOOTH_CONNECT`, `REQUEST_OBSERVE_COMPANION_DEVICE_PRESENCE`, `POST_NOTIFICATIONS`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION`, `RECEIVE_BOOT_COMPLETED`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`.
-- Components: `MainActivity`, `TrackingService` (`location`), `CarCompanionService`, `BluetoothWakeReceiver` (`ACL_CONNECTED`, `ACL_DISCONNECTED`, `a2dp.CONNECTION_STATE_CHANGED`, `headset.CONNECTION_STATE_CHANGED`), `BootReceiver`, `MaintenanceAlarmReceiver`.
+- Permissions: `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `ACCESS_BACKGROUND_LOCATION`, `BLUETOOTH` (maxSdk 30), `BLUETOOTH_ADMIN` (maxSdk 30), `BLUETOOTH_CONNECT`, `REQUEST_OBSERVE_COMPANION_DEVICE_PRESENCE`, `POST_NOTIFICATIONS`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION`, `RECEIVE_BOOT_COMPLETED`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, `INTERNET`, `REQUEST_INSTALL_PACKAGES`.
+- `android:allowBackup="false"`.
+- Components: `MainActivity`, `TrackingService` (`location`), `CarCompanionService`, `BluetoothWakeReceiver`, `BootReceiver`, `MaintenanceAlarmReceiver`, `UpdateInstallReceiver`.
 
-### Unit Tests (`app/src/test/java/gr/corolla/app/` — 2 files, 27 tests total)
+### Unit Tests (`app/src/test/java/gr/corolla/app/` — 4 files, 36 tests total)
+- `AppUpdaterTest.kt` (4 tests)
 - `DistanceFilterTest.kt` (4 tests)
-- `MaintenanceEvaluatorTest.kt` (23 tests covering maintenance, documents, LPG, oil burn rate, tire rotation/replacement/battery, dedicated tire replacement alert decisions & formatting, odometer digit wheels, service notification text, BT device sorting, `parseConnectionEvent` & auto-start diagnostics, `TripStats`, legacy & navigable period buckets, `VehicleProfile` & `AppAppearance`/`UiTheme` math).
+- `JsonCodecTest.kt` (5 tests)
+- `MaintenanceEvaluatorTest.kt` (23 tests)
 
 ---
 
@@ -145,7 +141,13 @@ Write-Host "Junction remaining:" (Test-Path $link)
    - Per-trip GPS telemetry (`maxSpeedKmh`, `speedLowKm` `<50`, `speedMidKm` `50–90`, `speedHighKm` `≥90`, `movingSeconds`) with legacy trip fallback.
    - Period-scoped **«Ανάλυση Περιόδου»** card (route mix 3-segment bar `Πόλη`/`Περιφ.`/`Εθνική`, speed-zone 3-segment bar, 6 tiles), **«Ιστορικό Διαδρομών»** (`Επιλεγμένη περίοδος` / `Όλες`), and all-time **«Συνολική Εικόνα & Μέσοι Όροι»** card.
 5. **Backup & Restore**:
-   - Full SAF JSON backup/restore via `JsonCodec` + `PrefsRepository` including odometer, BT device, items, documents, service log, trips (with speed telemetry), parking spot, oil check, tire/battery (with replacement alert settings), LPG tank, `VehicleProfile`, and `AppAppearance`. Restoring calls `recreate()` so theme/profile apply immediately.
+   - Full SAF JSON backup/restore via `JsonCodec` + `PrefsRepository` (async on `AppExecutors.io`, 10 MB size guard) including odometer, BT device, items, documents, service log, trips (with speed telemetry), parking spot, oil check, tire/battery (with replacement alert settings), LPG tank, `VehicleProfile`, and `AppAppearance`. Restoring calls `recreate()` so theme/profile apply immediately.
+6. **GitHub Auto-Updater (Coexisting Debug & Release Channels)**:
+   - Debug (`gr.corolla.app.debug`, `CarMonitor Debug`, `-debug`) and Release (`gr.corolla.app`, `Toyota Corolla`, R8 minified + signed) can be installed side by side.
+   - `AppUpdater` checks `https://api.github.com/repos/Xilolos/CarMonitor/releases?per_page=15` (auto-check throttled to 6h on `onResume` + manual check in Tab 4 **«Εφαρμογή & Ενημερώσεις»**).
+   - Release channel accepts stable releases only (non-debug APK); Debug channel accepts prerelease/stable releases with debug APK.
+   - Streams HTTPS-only APK directly into `PackageInstaller.Session` with ZIP magic (`PK..`) check, progress dialog, and `UpdateInstallReceiver` handling user confirmation and status feedback.
+   - Versioning convention: include `<!-- versionCode: N -->` in GitHub release notes so `AppUpdater.isRemoteNewer` compares `versionCode` first with SemVer fallback.
 
 ---
 
@@ -175,3 +177,4 @@ Write-Host "Junction remaining:" (Test-Path $link)
 | 2026-12-06 | Removed duplicate Appearance card from Tab 4 (`Φάκελος`); redesigned Tab 3 (`Διαδρομές`) into 4 past-navigable views (`Ημέρα` individual trips, `Εβδομάδα`, `Μήνας`, `Έτος`) with `‹`/`›`, `pickPastDate`, `Σήμερα`, bar drill-down, and `showTripDetailDialog`. | 26/26 |
 | 2026-12-25 | Silent immediate Bluetooth GPS auto-start: removed `notifyDrivePrompt` from auto-start flow, added `A2DP`/`HEADSET` connect triggers (no disconnect on A2DP), `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, `startIfCarAlreadyConnected`, `lastAutoStartIssue` diagnostics, and one-time OS setup buttons. | 27/27 |
 | 2026-12-25 | Created `AGENTS.md` AI handoff & mandatory maintenance guide. | 27/27 |
+| 2026-12-25 | v1.5.0 (`versionCode 8`): macOS JDK 17 + SDK 34 build restored, signed R8 Release + coexisting Debug variant (`gr.corolla.app.debug`), pure-framework GitHub Auto-Updater (`AppUpdater` + `UpdateInstallReceiver`), security/ANR hardening (`allowBackup="false"`, `RECEIVER_NOT_EXPORTED`, `AppExecutors`, per-item fault-tolerant `JsonCodec`, `synchronized(LOCK)`, non-overlapping notif IDs, tunnel `movingSeconds`, `ActiveTripCheckpoint` recovery, lazy Tab 2 refresh), GitHub Actions CI, and `JsonCodecTest` + `AppUpdaterTest`. | 36/36 |

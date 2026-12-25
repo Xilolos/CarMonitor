@@ -8,6 +8,7 @@ captures/
 
 # Local environment & signing
 local.properties
+keystore.properties
 *.keystore
 *.jks
 

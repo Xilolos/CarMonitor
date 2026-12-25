@@ -19,9 +19,6 @@ object TrackingState {
     var current: TrackingSnapshot = TrackingSnapshot()
         private set
 
-    @Volatile
-    var isUiForeground: Boolean = false
-
     fun addListener(listener: Listener) {
         listeners.add(listener)
     }

@@ -159,9 +159,13 @@ class MainActivity : Activity(), TrackingState.Listener {
     private lateinit var documentsListContainer: LinearLayout
     private lateinit var serviceCostSummaryView: TextView
     private lateinit var serviceLogContainer: LinearLayout
+    private lateinit var updateStatusText: TextView
+    private lateinit var checkUpdatesBtn: Button
 
     private var suppressSwitchCallback = false
     private var lastPermissionNotice: String? = null
+    private var maintenanceTabDirty = false
+    private var autoUpdateCheckStarted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         prefs = PrefsRepository(this)
@@ -207,20 +211,34 @@ class MainActivity : Activity(), TrackingState.Listener {
 
     override fun onResume() {
         super.onResume()
-        TrackingState.isUiForeground = true
         TrackingState.addListener(this)
         if (PermissionHelper.isReadyForSilentAutoStart(this)) {
             prefs.setLastAutoStartIssue(null)
         }
-        MaintenanceChecker.checkAndNotify(this)
+        val appCtx = applicationContext
+        AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(appCtx) }
         CompanionHelper.syncObservation(this)
         MaintenanceAlarmScheduler.syncSchedule(this)
         CarConnectionHandler.startIfCarAlreadyConnected(this)
         refreshAllUi()
+        if (!autoUpdateCheckStarted) {
+            autoUpdateCheckStarted = true
+            AppUpdater.checkForUpdateAsync(this, force = false) { result ->
+                if (isFinishing || isDestroyed) return@checkForUpdateAsync
+                if (result is UpdateCheckResult.UpdateAvailable) {
+                    AppDialogs.showUpdateAvailableDialog(
+                        activity = this,
+                        p = palette,
+                        prefs = prefs,
+                        release = result.release,
+                        allowSkip = true
+                    )
+                }
+            }
+        }
     }
 
     override fun onPause() {
-        TrackingState.isUiForeground = false
         TrackingState.removeListener(this)
         super.onPause()
     }
@@ -232,7 +250,12 @@ class MainActivity : Activity(), TrackingState.Listener {
     override fun onOdometerUpdated(odometerKm: Double) {
         renderOdometer()
         renderLpgCard()
-        renderMaintenanceTab()
+        if (currentTab == 1) {
+            maintenanceTabDirty = false
+            renderMaintenanceTab()
+        } else {
+            maintenanceTabDirty = true
+        }
         renderAlertsBanner()
     }
 
@@ -340,7 +363,6 @@ class MainActivity : Activity(), TrackingState.Listener {
     private fun handleAutoStartIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(EXTRA_AUTO_START_DRIVE, false) != true) return
         intent.removeExtra(EXTRA_AUTO_START_DRIVE)
-        NotificationHelper.cancelDrivePrompt(this)
         selectTab(0)
 
         if (!PermissionHelper.hasFineLocation(this)) {
@@ -627,6 +649,10 @@ class MainActivity : Activity(), TrackingState.Listener {
 
     private fun selectTab(index: Int) {
         currentTab = index
+        if (index == 1 && maintenanceTabDirty) {
+            maintenanceTabDirty = false
+            renderMaintenanceTab()
+        }
         tabHome.visibility = if (index == 0) View.VISIBLE else View.GONE
         tabMaintenance.visibility = if (index == 1) View.VISIBLE else View.GONE
         tabTrips.visibility = if (index == 2) View.VISIBLE else View.GONE
@@ -1903,7 +1929,76 @@ class MainActivity : Activity(), TrackingState.Listener {
         backupBtns.addView(importBtn)
         backupCard.addView(backupBtns)
         tab.addView(backupCard)
+
+        // App & Updates Card
+        val updatesCard = UiTheme.createCard(this, palette)
+        val updatesTop = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        updatesTop.addView(TextView(this).apply {
+            text = "Εφαρμογή & Ενημερώσεις"
+            setTextColor(palette.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val channel = AppUpdater.currentChannel()
+        updatesTop.addView(
+            UiTheme.createBadge(this, channel.label, palette.accent, palette.accentSoftBg)
+        )
+        updateStatusText = TextView(this).apply {
+            text = "Έκδοση v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})\n" +
+                "Πηγή ενημερώσεων: GitHub (${BuildConfig.GITHUB_REPO})"
+            setTextColor(palette.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setLineSpacing(UiTheme.dp(this@MainActivity, 2).toFloat(), 1f)
+            setPadding(0, UiTheme.dp(this@MainActivity, 6), 0, UiTheme.dp(this@MainActivity, 10))
+        }
+        checkUpdatesBtn = UiTheme.createButton(this, palette, "Έλεγχος ενημερώσεων", primary = true).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setOnClickListener { runManualUpdateCheck() }
+        }
+        updatesCard.addView(updatesTop)
+        updatesCard.addView(updateStatusText)
+        updatesCard.addView(checkUpdatesBtn)
+        tab.addView(updatesCard)
         return tab
+    }
+
+    private fun runManualUpdateCheck() {
+        checkUpdatesBtn.isEnabled = false
+        checkUpdatesBtn.text = "Έλεγχος στο GitHub…"
+        AppUpdater.checkForUpdateAsync(this, force = true) { result ->
+            if (isFinishing || isDestroyed) return@checkForUpdateAsync
+            checkUpdatesBtn.isEnabled = true
+            checkUpdatesBtn.text = "Έλεγχος ενημερώσεων"
+            when (result) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    updateStatusText.text =
+                        "Έκδοση v${BuildConfig.VERSION_NAME} → Διαθέσιμη ${result.release.tagName}!"
+                    AppDialogs.showUpdateAvailableDialog(
+                        activity = this,
+                        p = palette,
+                        prefs = prefs,
+                        release = result.release,
+                        allowSkip = false
+                    )
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    updateStatusText.text =
+                        "Έχετε την πιο πρόσφατη έκδοση (${AppUpdater.currentChannel().label}): v${BuildConfig.VERSION_NAME}"
+                    Toast.makeText(this, "Η εφαρμογή είναι ενημερωμένη!", Toast.LENGTH_SHORT).show()
+                }
+                is UpdateCheckResult.Error -> {
+                    updateStatusText.text = result.message
+                    Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
     }
 
     private fun openAppearanceDialog() {
@@ -1913,6 +2008,7 @@ class MainActivity : Activity(), TrackingState.Listener {
     }
 
     private fun refreshAllUi() {
+        maintenanceTabDirty = false
         renderVehicleHeader()
         renderOdometer()
         renderLpgCard()
@@ -3057,54 +3153,82 @@ class MainActivity : Activity(), TrackingState.Listener {
     }
 
     private fun writeBackupToUri(uri: Uri) {
-        try {
-            val json = prefs.exportBackupJson()
-            contentResolver.openOutputStream(uri)?.use { out ->
-                out.write(json.toByteArray(Charsets.UTF_8))
-                out.flush()
-            } ?: throw IllegalStateException("Null stream")
-            Toast.makeText(this, "Το αντίγραφο ασφαλείας αποθηκεύτηκε!", Toast.LENGTH_LONG).show()
-        } catch (_: Exception) {
-            Toast.makeText(this, "Αποτυχία αποθήκευσης αντιγράφου.", Toast.LENGTH_LONG).show()
+        val appCtx = applicationContext
+        AppExecutors.io.execute {
+            val ok = try {
+                val json = PrefsRepository(appCtx).exportBackupJson()
+                appCtx.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                    out.flush()
+                } ?: throw IllegalStateException("Null stream")
+                true
+            } catch (_: Exception) {
+                false
+            }
+            AppExecutors.runOnMain {
+                if (isFinishing || isDestroyed) return@runOnMain
+                if (ok) {
+                    Toast.makeText(this, "Το αντίγραφο ασφαλείας αποθηκεύτηκε!", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this, "Αποτυχία αποθήκευσης αντιγράφου.", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 
     private fun readAndConfirmBackupFromUri(uri: Uri) {
-        val raw = try {
-            contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-        } catch (_: Exception) {
-            null
-        }
-        val preview = raw?.let { prefs.previewBackupJson(it) }
-        if (raw == null || preview == null) {
-            Toast.makeText(this, "Το αρχείο δεν είναι έγκυρο αντίγραφο της Corolla E110.", Toast.LENGTH_LONG).show()
-            return
-        }
-
-        val message = "Θα επαναφερθούν:\n" +
-            "• Οδόμετρο: ${MaintenanceEvaluator.formatKmWhole(preview.odometerKm)}\n" +
-            "• Συντηρήσεις: ${preview.itemsCount}\n" +
-            "• Έγγραφα: ${preview.documentsCount}\n" +
-            "• Βιβλίο σέρβις: ${preview.serviceLogCount} εγγραφές\n" +
-            "• Διαδρομές: ${preview.tripsCount}\n\n" +
-            "Τα τωρινά δεδομένα θα αντικατασταθούν."
-
-        UiTheme.dialogBuilder(this, palette)
-            .setTitle("Επαναφορά αντιγράφου")
-            .setMessage(message)
-            .setPositiveButton("Επαναφορά") { _, _ ->
-                if (prefs.importBackupJson(raw)) {
-                    CompanionHelper.syncObservation(this)
-                    MaintenanceAlarmScheduler.syncSchedule(this)
-                    MaintenanceChecker.checkAndNotify(this)
-                    Toast.makeText(this, "Η επαναφορά ολοκληρώθηκε!", Toast.LENGTH_LONG).show()
-                    recreate()
-                } else {
-                    Toast.makeText(this, "Αποτυχία επαναφοράς.", Toast.LENGTH_LONG).show()
+        val appCtx = applicationContext
+        AppExecutors.io.execute {
+            val raw = try {
+                appCtx.contentResolver.openInputStream(uri)?.use { input ->
+                    val maxBytes = JsonCodec.MAX_BACKUP_BYTES
+                    val bytes = ByteArray(maxBytes + 1)
+                    var total = 0
+                    while (total < bytes.size) {
+                        val read = input.read(bytes, total, bytes.size - total)
+                        if (read == -1) break
+                        total += read
+                    }
+                    if (total > maxBytes) null else String(bytes, 0, total, Charsets.UTF_8)
                 }
+            } catch (_: Exception) {
+                null
             }
-            .setNegativeButton("Ακύρωση", null)
-            .show()
+            val preview = raw?.let { PrefsRepository(appCtx).previewBackupJson(it) }
+            AppExecutors.runOnMain {
+                if (isFinishing || isDestroyed) return@runOnMain
+                if (raw == null || preview == null) {
+                    Toast.makeText(this, "Το αρχείο δεν είναι έγκυρο αντίγραφο της Corolla E110.", Toast.LENGTH_LONG).show()
+                    return@runOnMain
+                }
+
+                val message = "Θα επαναφερθούν:\n" +
+                    "• Οδόμετρο: ${MaintenanceEvaluator.formatKmWhole(preview.odometerKm)}\n" +
+                    "• Συντηρήσεις: ${preview.itemsCount}\n" +
+                    "• Έγγραφα: ${preview.documentsCount}\n" +
+                    "• Βιβλίο σέρβις: ${preview.serviceLogCount} εγγραφές\n" +
+                    "• Διαδρομές: ${preview.tripsCount}\n\n" +
+                    "Τα τωρινά δεδομένα θα αντικατασταθούν."
+
+                UiTheme.dialogBuilder(this, palette)
+                    .setTitle("Επαναφορά αντιγράφου")
+                    .setMessage(message)
+                    .setPositiveButton("Επαναφορά") { _, _ ->
+                        if (prefs.importBackupJson(raw)) {
+                            CompanionHelper.syncObservation(this)
+                            MaintenanceAlarmScheduler.syncSchedule(this)
+                            val ctx = applicationContext
+                            AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(ctx) }
+                            Toast.makeText(this, "Η επαναφορά ολοκληρώθηκε!", Toast.LENGTH_LONG).show()
+                            recreate()
+                        } else {
+                            Toast.makeText(this, "Αποτυχία επαναφοράς.", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    .setNegativeButton("Ακύρωση", null)
+                    .show()
+            }
+        }
     }
 
     private fun confirmResetDefaults() {
@@ -3318,7 +3442,6 @@ class MainActivity : Activity(), TrackingState.Listener {
             prefs.setTrackingEnabled(false)
             CompanionHelper.syncObservation(this)
             MaintenanceAlarmScheduler.syncSchedule(this)
-            NotificationHelper.cancelDrivePrompt(this)
         }
         refreshAllUi()
     }

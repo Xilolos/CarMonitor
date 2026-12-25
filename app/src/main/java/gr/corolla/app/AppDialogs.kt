@@ -3,8 +3,11 @@ package gr.corolla.app
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.DatePickerDialog
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Typeface
+import android.net.Uri
+import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -14,6 +17,7 @@ import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.NumberPicker
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
@@ -750,6 +754,10 @@ object AppDialogs {
             if (profile.vin.isNotBlank()) add("Αριθμός πλαισίου (VIN)" to profile.vin)
             if (profile.notes.isNotBlank()) add("Σημειώσεις" to profile.notes)
             add("Οδόμετρο" to MaintenanceEvaluator.formatKmWhole(prefs.getOdometerKm()))
+            add(
+                "Έκδοση εφαρμογής" to
+                    "v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE}) • ${AppUpdater.currentChannel().label}"
+            )
         }
         specs.forEachIndexed { idx, (label, value) ->
             if (idx > 0) {
@@ -1180,7 +1188,7 @@ object AppDialogs {
         }
         container.addView(hexStatusView)
 
-        var ignoreHexWatcher = false
+        var ignoreHexWatcher = true
 
         fun updateUiFromDraft() {
             val previewP = UiTheme.resolvePalette(systemIsDark, draft)
@@ -1281,7 +1289,6 @@ object AppDialogs {
             updateUiFromDraft()
         }
 
-        ignoreHexWatcher = true
         hexInput.setText(draft.customAccentHex ?: "")
         ignoreHexWatcher = false
 
@@ -2233,6 +2240,172 @@ object AppDialogs {
             val pad = UiTheme.dp(activity, 20)
             setPadding(pad, UiTheme.dp(activity, 10), pad, UiTheme.dp(activity, 8))
         }
+    }
+
+    fun showUpdateAvailableDialog(
+        activity: Activity,
+        p: ThemePalette,
+        prefs: PrefsRepository,
+        release: GitHubReleaseInfo,
+        allowSkip: Boolean
+    ) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val container = dialogVerticalContainer(activity)
+        val channel = AppUpdater.currentChannel()
+
+        val headerRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = UiTheme.dp(activity, 8)
+            }
+        }
+        headerRow.addView(TextView(activity).apply {
+            text = "v${BuildConfig.VERSION_NAME} → ${release.tagName}"
+            setTextColor(p.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        headerRow.addView(
+            UiTheme.createBadge(activity, channel.label, p.accent, p.accentSoftBg)
+        )
+        container.addView(headerRow)
+
+        container.addView(TextView(activity).apply {
+            text = "${release.apkName} • ${AppUpdater.formatFileSize(release.apkSizeBytes)}"
+            setTextColor(p.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(0, 0, 0, UiTheme.dp(activity, 8))
+        })
+
+        val cleanNotes = release.notes
+            .replace(Regex("""<!--[\s\S]*?-->"""), "")
+            .trim()
+            .ifBlank { "Νέα έκδοση διαθέσιμη στο GitHub." }
+        container.addView(TextView(activity).apply {
+            text = cleanNotes
+            setTextColor(p.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setLineSpacing(UiTheme.dp(activity, 2).toFloat(), 1f)
+            background = UiTheme.roundedRect(activity, p.bg, 10, p.cardBorder, 1)
+            val pad = UiTheme.dp(activity, 12)
+            setPadding(pad, pad, pad, pad)
+        })
+
+        val scroll = ScrollView(activity).apply { addView(container) }
+        val builder = UiTheme.dialogBuilder(activity, p)
+            .setTitle("Διαθέσιμη ενημέρωση")
+            .setView(scroll)
+            .setPositiveButton("Λήψη & Εγκατάσταση", null)
+            .setNeutralButton("Άνοιγμα στο GitHub") { _, _ ->
+                if (release.htmlUrl.startsWith("https://")) {
+                    try {
+                        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.htmlUrl)))
+                    } catch (_: Throwable) {
+                        Toast.makeText(activity, "Δεν άνοιξε ο browser.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            .setNegativeButton(if (allowSkip) "Παράλειψη" else "Αργότερα") { _, _ ->
+                if (allowSkip) {
+                    prefs.setSkippedUpdateTag(release.tagName)
+                }
+            }
+
+        val dialog = builder.create()
+        dialog.show()
+
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val canInstall = try {
+                activity.packageManager.canRequestPackageInstalls()
+            } catch (_: Throwable) {
+                true
+            }
+            if (!canInstall) {
+                UiTheme.dialogBuilder(activity, p)
+                    .setTitle("Άδεια εγκατάστασης ενημερώσεων")
+                    .setMessage(
+                        "Για αυτόματη εγκατάσταση από το GitHub, ενεργοποιήστε το «Να επιτρέπεται από αυτή την πηγή» " +
+                            "για το ${activity.getString(R.string.app_name)} και πατήστε ξανά «Λήψη & Εγκατάσταση»."
+                    )
+                    .setPositiveButton("Ρυθμίσεις") { _, _ ->
+                        try {
+                            activity.startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:${activity.packageName}")
+                                )
+                            )
+                        } catch (_: Throwable) {
+                            Toast.makeText(activity, "Ανοίξτε τις Ρυθμίσεις εφαρμογής.", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    .setNegativeButton("Ακύρωση", null)
+                    .show()
+                return@setOnClickListener
+            }
+
+            dialog.dismiss()
+            startUpdateDownloadWithProgress(activity, p, release)
+        }
+    }
+
+    private fun startUpdateDownloadWithProgress(
+        activity: Activity,
+        p: ThemePalette,
+        release: GitHubReleaseInfo
+    ) {
+        val box = dialogVerticalContainer(activity)
+        val statusText = TextView(activity).apply {
+            text = "Λήψη ${release.tagName}… 0%"
+            setTextColor(p.textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(0, 0, 0, UiTheme.dp(activity, 10))
+        }
+        val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            isIndeterminate = false
+        }
+        box.addView(statusText)
+        box.addView(bar)
+
+        val progressDialog = UiTheme.dialogBuilder(activity, p)
+            .setTitle("Λήψη ενημέρωσης")
+            .setView(box)
+            .setCancelable(false)
+            .create()
+        progressDialog.show()
+
+        AppUpdater.downloadAndInstallApk(
+            context = activity,
+            release = release,
+            onProgress = { pct ->
+                if (!activity.isFinishing && !activity.isDestroyed && progressDialog.isShowing) {
+                    bar.progress = pct
+                    statusText.text = "Λήψη ${release.tagName}… $pct%"
+                }
+            },
+            onComplete = { ok, errorMsg ->
+                if (!activity.isFinishing && !activity.isDestroyed) {
+                    try {
+                        progressDialog.dismiss()
+                    } catch (_: Throwable) {
+                    }
+                    if (!ok) {
+                        Toast.makeText(
+                            activity,
+                            errorMsg ?: "Αποτυχία λήψης ενημέρωσης.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        )
     }
 
     private fun fieldLabel(activity: Activity, p: ThemePalette, label: String): TextView {

@@ -45,14 +45,13 @@ object CarConnectionHandler {
         }
 
         if (TrackingState.current.gpsActive) {
-            NotificationHelper.cancelDrivePrompt(context)
             prefs.setLastAutoStartIssue(null)
-            MaintenanceChecker.checkAndNotify(context)
+            val appCtx = context.applicationContext
+            AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(appCtx) }
             return
         }
 
         // Claim the background FGS start window immediately before secondary work.
-        NotificationHelper.cancelDrivePrompt(context)
         if (PermissionHelper.hasFineLocation(context)) {
             val started = TrackingService.startSafely(context, TrackingService.ACTION_BT_DRIVE_START)
             if (started) {
@@ -64,7 +63,8 @@ object CarConnectionHandler {
             prefs.setLastAutoStartIssue(diagnoseAutoStartBlockReason(context))
         }
 
-        MaintenanceChecker.checkAndNotify(context)
+        val appCtx = context.applicationContext
+        AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(appCtx) }
     }
 
     fun startIfCarAlreadyConnected(context: Context) {
@@ -110,8 +110,6 @@ object CarConnectionHandler {
         if (deviceAddress.isNullOrBlank() || !deviceAddress.equals(targetAddress, ignoreCase = true)) {
             return
         }
-
-        NotificationHelper.cancelDrivePrompt(context)
 
         if (TrackingState.current.serviceRunning) {
             try {

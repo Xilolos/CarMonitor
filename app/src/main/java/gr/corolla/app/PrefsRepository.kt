@@ -475,8 +475,10 @@ class PrefsRepository(context: Context) {
     }
 
     fun getVehicleProfile(): VehicleProfile {
-        val raw = prefs.getString(KEY_VEHICLE_PROFILE_JSON, null)
-        return JsonCodec.decodeVehicleProfile(raw)
+        synchronized(LOCK) {
+            val raw = prefs.getString(KEY_VEHICLE_PROFILE_JSON, null)
+            return JsonCodec.decodeVehicleProfile(raw)
+        }
     }
 
     fun saveVehicleProfile(profile: VehicleProfile) {
@@ -491,16 +493,107 @@ class PrefsRepository(context: Context) {
             vin = profile.vin.trim(),
             notes = profile.notes.trim()
         )
-        prefs.edit().putString(KEY_VEHICLE_PROFILE_JSON, JsonCodec.encodeVehicleProfile(normalized)).apply()
+        synchronized(LOCK) {
+            prefs.edit().putString(KEY_VEHICLE_PROFILE_JSON, JsonCodec.encodeVehicleProfile(normalized)).apply()
+        }
     }
 
     fun getAppAppearance(): AppAppearance {
-        val raw = prefs.getString(KEY_APPEARANCE_JSON, null)
-        return JsonCodec.decodeAppearance(raw)
+        synchronized(LOCK) {
+            val raw = prefs.getString(KEY_APPEARANCE_JSON, null)
+            return JsonCodec.decodeAppearance(raw)
+        }
     }
 
     fun saveAppAppearance(appearance: AppAppearance) {
-        prefs.edit().putString(KEY_APPEARANCE_JSON, JsonCodec.encodeAppearance(appearance)).apply()
+        synchronized(LOCK) {
+            prefs.edit().putString(KEY_APPEARANCE_JSON, JsonCodec.encodeAppearance(appearance)).apply()
+        }
+    }
+
+    fun getLastUpdateCheckMs(): Long {
+        synchronized(LOCK) {
+            return prefs.getLong(KEY_LAST_UPDATE_CHECK_MS, 0L)
+        }
+    }
+
+    fun setLastUpdateCheckMs(timeMs: Long) {
+        synchronized(LOCK) {
+            prefs.edit().putLong(KEY_LAST_UPDATE_CHECK_MS, timeMs.coerceAtLeast(0L)).apply()
+        }
+    }
+
+    fun getSkippedUpdateTag(): String? {
+        synchronized(LOCK) {
+            return prefs.getString(KEY_SKIPPED_UPDATE_TAG, null)?.takeIf { it.isNotBlank() }
+        }
+    }
+
+    fun setSkippedUpdateTag(tag: String?) {
+        synchronized(LOCK) {
+            val ed = prefs.edit()
+            if (tag.isNullOrBlank()) {
+                ed.remove(KEY_SKIPPED_UPDATE_TAG)
+            } else {
+                ed.putString(KEY_SKIPPED_UPDATE_TAG, tag.trim())
+            }
+            ed.apply()
+        }
+    }
+
+    fun getActiveTripCheckpoint(): ActiveTripCheckpoint? {
+        synchronized(LOCK) {
+            return JsonCodec.decodeActiveTripCheckpoint(prefs.getString(KEY_ACTIVE_TRIP_CHECKPOINT, null))
+        }
+    }
+
+    fun saveActiveTripCheckpoint(checkpoint: ActiveTripCheckpoint?) {
+        synchronized(LOCK) {
+            val ed = prefs.edit()
+            if (checkpoint == null) {
+                ed.remove(KEY_ACTIVE_TRIP_CHECKPOINT)
+            } else {
+                ed.putString(KEY_ACTIVE_TRIP_CHECKPOINT, JsonCodec.encodeActiveTripCheckpoint(checkpoint))
+            }
+            ed.apply()
+        }
+    }
+
+    fun recoverInterruptedTripIfAny(): Boolean {
+        synchronized(LOCK) {
+            val cp = getActiveTripCheckpoint() ?: return false
+            var recovered = false
+            if (cp.lastLat != null && cp.lastLon != null) {
+                setParkingSpot(
+                    ParkingSpot(
+                        latitude = cp.lastLat,
+                        longitude = cp.lastLon,
+                        timestampMs = cp.lastUpdateMs,
+                        accuracyM = cp.lastAccM
+                    )
+                )
+                recovered = true
+            }
+            if (cp.distanceKm >= 0.1 && cp.startTimeMs > 0L) {
+                addTrip(
+                    TripRecord(
+                        id = UUID.randomUUID().toString(),
+                        startTimeMs = cp.startTimeMs,
+                        endTimeMs = cp.lastUpdateMs.coerceAtLeast(cp.startTimeMs + 1000L),
+                        distanceKm = cp.distanceKm,
+                        source = cp.source,
+                        maxSpeedKmh = cp.maxSpeedKmh,
+                        speedLowKm = cp.speedLowKm,
+                        speedMidKm = cp.speedMidKm,
+                        speedHighKm = cp.speedHighKm,
+                        movingSeconds = cp.movingSeconds
+                    )
+                )
+                recovered = true
+            }
+            saveActiveTripCheckpoint(null)
+            return recovered
+        }
     }
 
     fun previewBackupJson(raw: String): BackupPreview? {
@@ -583,6 +676,9 @@ class PrefsRepository(context: Context) {
         private const val KEY_LPG_TANK_JSON = "lpg_tank_json"
         private const val KEY_VEHICLE_PROFILE_JSON = "vehicle_profile_json"
         private const val KEY_APPEARANCE_JSON = "appearance_json"
+        private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
+        private const val KEY_SKIPPED_UPDATE_TAG = "skipped_update_tag"
+        private const val KEY_ACTIVE_TRIP_CHECKPOINT = "active_trip_checkpoint_json"
         private const val CURRENT_DEFAULTS_VERSION = 3
         private const val MAX_TRIPS_STORED = 500
         const val DEFAULT_GLOBAL_LEAD_KM = 1000
