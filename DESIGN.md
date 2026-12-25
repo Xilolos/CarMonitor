@@ -1,0 +1,72 @@
+# CarMonitor — Design System & Anti-Slop Guardrails (`DESIGN.md`)
+
+Mode: **Operate** (automotive utility / daily vehicle companion). Restraint, clarity, speed of comprehension, and zero surprise.
+
+---
+
+## 1. Visual Principles (Zero AI Slop)
+
+### Banned Patterns (Never Introduce These)
+- **NO colored left-edge accent bars (`accentBar`)** on cards or rows. That is the #1 "AI-generated dashboard" tell.
+- **NO card soup / nested cards inside cards** (`roundedRect` inside `roundedRect` inside `roundedRect`). Flatten every list into a single grouped surface separated by `1dp` inset hairline dividers.
+- **NO 3-button stacks per list row** (`Έγινε` + `Επεξεργασία` + `Διαγραφή` repeated 12 times in a row). Show scannable rows; reveal actions inside a clean in-place Action Sheet on tap.
+- **NO badge spam / all-caps eyebrow clutter** above every section or card. Use normal sentence-case section headers (`15sp` bold) and reserve pills strictly for active state (e.g. live GPS recording).
+- **NO decorative accent overload.** Use `palette.accent` ONLY for the single primary action per view, active tab/segment indicator, or live active states.
+- **NO silent tab teleporting.** Tapping a row or alert must either open its detail/action sheet in place or navigate to a clearly labelled screen (like `← Ρυθμίσεις`).
+- **NO unrequested setup walls on the Home screen.** One-time Bluetooth/permission setup lives in `Ρυθμίσεις`; Home shows only a quiet 1-line link when action is actually needed.
+
+---
+
+## 2. Surface & Elevation Hierarchy
+
+1. **Canvas background** (`palette.bg`): calm neutral matte surface.
+2. **Grouped list surface** (`UiTheme.createGroupedSurface`): single level, `16dp` corner radius, `palette.cardBg`, hairline `1dp` `palette.cardBorder`, **zero inner padding** so row ripples bleed edge to edge.
+3. **Row dividers** (`UiTheme.insetDivider`): `1dp` hairline (`palette.cardBorder`, ~70% opacity) inset `16dp` from the start edge.
+4. **Hero instrument exception**: `OdometerView` sits directly on the canvas (no outer bordered card wrapping it) because its own metallic/glass housing IS the surface.
+
+---
+
+## 3. Semantic Status Vocabulary
+
+- Quiet **`8dp` circular status dot** (never a thick vertical bar or loud multi-word pill on every row):
+  - Overdue: `palette.overdueColor`
+  - Soon: `palette.soonColor`
+  - OK: `palette.okColor`
+  - Unknown / Unset: `palette.unknownColor`
+- Right-aligned concise metric (`-320 km`, `1.200 km`, `18 ημ.`, `120,00 €`, `—`) in `13sp` bold.
+- Subtle right chevron (`›`) signalling the row opens an in-place detail/action sheet.
+
+---
+
+## 4. Touch Targets, Spacing & Typography
+
+- Minimum interactive touch target: **`48×48dp`** for icon buttons (`ic_settings`, `ic_back`) and **`56dp`** min height for grouped list rows.
+- Outer horizontal screen gutter: **`16dp`**.
+- Section gap: **`18–20dp`** top margin before each section header.
+- Typography (system sans, `sp` units only, sentence case):
+  - App bar title: `18sp` bold
+  - Section header: `15sp` bold (`palette.textPrimary`)
+  - Row title: `15sp` bold (`palette.textPrimary`)
+  - Row subtitle: `12.5sp` regular (`palette.textSecondary`, max 2 lines)
+  - Trailing metric: `13sp` bold (single line)
+  - Inline action link: `13.5sp` bold (`palette.accent`)
+
+---
+
+## 5. Information Architecture (IA)
+
+Top App Bar:
+- Left: Vehicle icon + Name/Subtitle (tap -> `Στοιχεία οχήματος`)
+- Right: Live `Καταγραφή` badge *(only when GPS is recording)* + **`48×48dp` Settings Gear (`ic_settings`)**
+
+Dedicated Full Screen — **`Ρυθμίσεις`** (`← Ρυθμίσεις`, honors system Back):
+1. `Όχημα` (Στοιχεία, Οδηγός νέου οχήματος, Όριο ειδοποίησης, Πρότυπο σέρβις)
+2. `Αυτόματη καταγραφή` (Συσκευή Bluetooth, Αυτόματη έναρξη switch, Companion, Άδειες συστήματος)
+3. `Εμφάνιση & οδόμετρο` (Στυλ οδομέτρου, Θέμα/χρώμα/επιφάνεια)
+4. `Δεδομένα & εφαρμογή` (Εξαγωγή/Επαναφορά JSON, Έλεγχος ενημερώσεων GitHub)
+
+Bottom Navigation (4 clear destinations, zero buried 3-way sub-tabs):
+1. **`Αρχική`** — Hero `OdometerView` + compact Drive Bar + `Επισκόπηση` (Στάθμευση, LPG if applicable, Τελευταία διαδρομή) + conditional `Χρειάζεται προσοχή` (opens in-place action sheets).
+2. **`Συντήρηση`** — `Γρήγοροι έλεγχοι` (Λάδι if non-EV, Ελαστικά, Μπαταρία 12V) + `Πρόγραμμα σέρβις` (flat grouped rows -> in-place action sheets).
+3. **`Διαδρομές`** — Period chart + 3-col inline KPI strip + `Διαδρομές | Αναλυτικά` toggle (flat trip history rows vs route/speed analytics).
+4. **`Αρχείο`** — `Έγγραφα & λήξεις` + `Βιβλίο σέρβις & έξοδα` (flat grouped rows -> in-place action sheets).

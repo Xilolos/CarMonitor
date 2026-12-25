@@ -2890,6 +2890,414 @@ object AppDialogs {
         )
     }
 
+    fun showMaintenanceItemActionsDialog(
+        activity: Activity,
+        p: ThemePalette,
+        prefs: PrefsRepository,
+        eval: ItemEvaluation,
+        onChanged: () -> Unit
+    ) {
+        val (statusColor, _) = UiTheme.statusColors(p, eval.status)
+        val container = dialogVerticalContainer(activity)
+
+        val statusRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = UiTheme.dp(activity, 8)
+            }
+        }
+        statusRow.addView(UiTheme.statusDot(activity, statusColor, 9))
+        statusRow.addView(TextView(activity).apply {
+            text = "${MaintenanceEvaluator.formatStatusLabel(eval.status)} • ${MaintenanceEvaluator.formatRemainingDetails(eval)}"
+            setTextColor(if (eval.status == MaintenanceStatus.OK || eval.status == MaintenanceStatus.UNKNOWN) p.textPrimary else statusColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        container.addView(statusRow)
+
+        container.addView(TextView(activity).apply {
+            text = "${MaintenanceEvaluator.formatInterval(eval.item)}\n${MaintenanceEvaluator.formatLastDone(eval.item)}"
+            setTextColor(p.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setLineSpacing(UiTheme.dp(activity, 3).toFloat(), 1f)
+            setPadding(0, 0, 0, UiTheme.dp(activity, 14))
+        })
+
+        val dialog = UiTheme.dialogBuilder(activity, p)
+            .setTitle(eval.item.name)
+            .setView(ScrollView(activity).apply { addView(container) })
+            .setNegativeButton("Κλείσιμο", null)
+            .create()
+
+        container.addView(UiTheme.createButton(activity, p, "Καταχώρηση ως «Έγινε»", primary = true).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = UiTheme.dp(activity, 8) }
+            setOnClickListener {
+                dialog.dismiss()
+                showMarkDoneDialog(activity, p, prefs, eval.item, onChanged)
+            }
+        })
+        container.addView(UiTheme.createButton(activity, p, "Επεξεργασία εργασίας").apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = UiTheme.dp(activity, 8) }
+            setOnClickListener {
+                dialog.dismiss()
+                showItemEditorDialog(activity, p, prefs, eval.item, onChanged)
+            }
+        })
+        container.addView(UiTheme.createButton(activity, p, "Διαγραφή", softDanger = true).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setOnClickListener {
+                dialog.dismiss()
+                UiTheme.dialogBuilder(activity, p)
+                    .setTitle("Διαγραφή εργασίας")
+                    .setMessage("Να διαγραφεί η συντήρηση «${eval.item.name}»;")
+                    .setPositiveButton("Διαγραφή") { _, _ ->
+                        prefs.deleteItem(eval.item.id)
+                        AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
+                        onChanged()
+                    }
+                    .setNegativeButton("Ακύρωση", null)
+                    .show()
+            }
+        })
+        dialog.show()
+    }
+
+    fun showDocumentActionsDialog(
+        activity: Activity,
+        p: ThemePalette,
+        prefs: PrefsRepository,
+        eval: DocumentEvaluation,
+        onChanged: () -> Unit
+    ) {
+        val (statusColor, _) = UiTheme.statusColors(p, eval.status)
+        val container = dialogVerticalContainer(activity)
+
+        val statusRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = UiTheme.dp(activity, 8) }
+        }
+        statusRow.addView(UiTheme.statusDot(activity, statusColor, 9))
+        statusRow.addView(TextView(activity).apply {
+            text = "${MaintenanceEvaluator.formatStatusLabel(eval.status)} • ${MaintenanceEvaluator.formatDocumentRemaining(eval)}"
+            setTextColor(if (eval.status == MaintenanceStatus.OK || eval.status == MaintenanceStatus.UNKNOWN) p.textPrimary else statusColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        container.addView(statusRow)
+
+        val metaLines = ArrayList<String>()
+        eval.document.expiryEpochDay?.let { metaLines.add("Λήξη: ${MaintenanceEvaluator.formatDate(it)}") }
+        eval.document.renewalMonths?.let { metaLines.add("Ανανέωση κάθε $it μήνες") }
+        if (eval.document.note.isNotBlank()) metaLines.add(eval.document.note)
+        if (metaLines.isNotEmpty()) {
+            container.addView(TextView(activity).apply {
+                text = metaLines.joinToString("\n")
+                setTextColor(p.textSecondary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setLineSpacing(UiTheme.dp(activity, 3).toFloat(), 1f)
+                setPadding(0, 0, 0, UiTheme.dp(activity, 14))
+            })
+        }
+
+        val dialog = UiTheme.dialogBuilder(activity, p)
+            .setTitle(eval.document.name)
+            .setView(ScrollView(activity).apply { addView(container) })
+            .setNegativeButton("Κλείσιμο", null)
+            .create()
+
+        container.addView(UiTheme.createButton(activity, p, "Ανανεώθηκε", primary = true).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = UiTheme.dp(activity, 8) }
+            setOnClickListener {
+                dialog.dismiss()
+                showRenewDocumentDialog(activity, p, prefs, eval.document, onChanged)
+            }
+        })
+        container.addView(UiTheme.createButton(activity, p, "Επεξεργασία εγγράφου").apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = UiTheme.dp(activity, 8) }
+            setOnClickListener {
+                dialog.dismiss()
+                showDocumentEditorDialog(activity, p, prefs, eval.document, onChanged)
+            }
+        })
+        container.addView(UiTheme.createButton(activity, p, "Διαγραφή", softDanger = true).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setOnClickListener {
+                dialog.dismiss()
+                UiTheme.dialogBuilder(activity, p)
+                    .setTitle("Διαγραφή εγγράφου")
+                    .setMessage("Να διαγραφεί το έγγραφο «${eval.document.name}»;")
+                    .setPositiveButton("Διαγραφή") { _, _ ->
+                        prefs.deleteDocument(eval.document.id)
+                        AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
+                        onChanged()
+                    }
+                    .setNegativeButton("Ακύρωση", null)
+                    .show()
+            }
+        })
+        dialog.show()
+    }
+
+    fun showServiceLogActionsDialog(
+        activity: Activity,
+        p: ThemePalette,
+        prefs: PrefsRepository,
+        entry: ServiceLogEntry,
+        onChanged: () -> Unit
+    ) {
+        val container = dialogVerticalContainer(activity)
+        val lines = ArrayList<String>()
+        lines.add("Ημερομηνία: ${MaintenanceEvaluator.formatDate(entry.epochDay)}")
+        lines.add("Οδόμετρο: ${MaintenanceEvaluator.formatKmWhole(entry.odometerKm)}")
+        entry.costEur?.let { lines.add("Κόστος: ${MaintenanceEvaluator.formatEur(it)}") }
+        if (entry.workshop.isNotBlank()) lines.add("Συνεργείο: ${entry.workshop}")
+        if (entry.note.isNotBlank()) lines.add("Σημειώσεις: ${entry.note}")
+
+        container.addView(TextView(activity).apply {
+            text = lines.joinToString("\n")
+            setTextColor(p.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setLineSpacing(UiTheme.dp(activity, 3).toFloat(), 1f)
+            setPadding(0, 0, 0, UiTheme.dp(activity, 14))
+        })
+
+        val dialog = UiTheme.dialogBuilder(activity, p)
+            .setTitle(entry.title)
+            .setView(ScrollView(activity).apply { addView(container) })
+            .setNegativeButton("Κλείσιμο", null)
+            .create()
+
+        container.addView(UiTheme.createButton(activity, p, "Επεξεργασία καταχώρησης", primary = true).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = UiTheme.dp(activity, 8) }
+            setOnClickListener {
+                dialog.dismiss()
+                showServiceLogEditorDialog(activity, p, prefs, entry, onChanged)
+            }
+        })
+        container.addView(UiTheme.createButton(activity, p, "Διαγραφή", softDanger = true).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setOnClickListener {
+                dialog.dismiss()
+                UiTheme.dialogBuilder(activity, p)
+                    .setTitle("Διαγραφή καταχώρησης")
+                    .setMessage("Να διαγραφεί η καταχώρηση «${entry.title}»;")
+                    .setPositiveButton("Διαγραφή") { _, _ ->
+                        prefs.deleteServiceLog(entry.id)
+                        onChanged()
+                    }
+                    .setNegativeButton("Ακύρωση", null)
+                    .show()
+            }
+        })
+        dialog.show()
+    }
+
+    fun showQuickCheckSheet(
+        activity: Activity,
+        p: ThemePalette,
+        prefs: PrefsRepository,
+        kind: String,
+        onChanged: () -> Unit
+    ) {
+        val odo = prefs.getOdometerKm()
+        val today = LocalDate.now().toEpochDay()
+        val container = dialogVerticalContainer(activity)
+        val title: String
+        val status: MaintenanceStatus
+        val details = ArrayList<String>()
+
+        when (kind) {
+            "oil" -> {
+                title = "Λάδι κινητήρα"
+                val st = prefs.getOilCheckState()
+                val ev = MaintenanceEvaluator.evaluateOilCheck(st, odo)
+                status = ev.status
+                details.add("Έλεγχος κάθε ${MaintenanceEvaluator.formatKmWhole(st.intervalKm)}")
+                ev.remainingKm?.let { rem ->
+                    details.add(
+                        if (rem <= 0.0) "Ώρα για έλεγχο (υπέρβαση ${MaintenanceEvaluator.formatKmWhole(kotlin.math.abs(rem))})"
+                        else "Επόμενος έλεγχος σε ${MaintenanceEvaluator.formatKmWhole(rem)}"
+                    )
+                } ?: details.add("Δεν έχει καταχωρηθεί προηγούμενος έλεγχος.")
+                if (st.topUps.isNotEmpty()) {
+                    val burn = ev.litersPer1000Km?.let { " • ${MaintenanceEvaluator.formatLiters(it)} / 1.000 km" } ?: ""
+                    details.add("Συμπληρώματα: ${st.topUps.size} (${MaintenanceEvaluator.formatLiters(ev.totalLitersAdded)})$burn")
+                }
+            }
+            "tires" -> {
+                title = "Ελαστικά"
+                val st = prefs.getTireBatteryState()
+                val ev = MaintenanceEvaluator.evaluateTireBattery(st, odo, today)
+                status = ev.tireStatus
+                ev.tireAgeMonths?.let { details.add("Ηλικία: ${MaintenanceEvaluator.formatMonthsAsYearsMonths(it)} (όριο ${st.tireReplacementMaxYears} έτη)") }
+                ev.tireKmDriven?.let { driven ->
+                    val remTxt = ev.replacementRemainingKm?.let {
+                        if (it <= 0.0) " • Ώρα για νέο σετ" else " • υπόλοιπο ${MaintenanceEvaluator.formatKmWhole(it)}"
+                    } ?: ""
+                    details.add("Χιλιόμετρα σετ: ${MaintenanceEvaluator.formatKmWhole(driven)} / ${MaintenanceEvaluator.formatKmWhole(st.tireReplacementIntervalKm)}$remTxt")
+                }
+                ev.rotationRemainingKm?.let {
+                    details.add(
+                        if (it <= 0.0) "Εναλλαγή μπρος-πίσω: εκπρόθεσμη (${MaintenanceEvaluator.formatKmWhole(kotlin.math.abs(it))})"
+                        else "Εναλλαγή μπρος-πίσω: σε ${MaintenanceEvaluator.formatKmWhole(it)}"
+                    )
+                }
+                if (st.tireNote.isNotBlank()) details.add("Τύπος: ${st.tireNote}")
+                if (details.isEmpty()) details.add("Καταχωρήστε το σετ ελαστικών για υπενθυμίσεις.")
+            }
+            "battery" -> {
+                title = "Μπαταρία 12V"
+                val st = prefs.getTireBatteryState()
+                val ev = MaintenanceEvaluator.evaluateTireBattery(st, odo, today)
+                status = ev.batteryStatus
+                if (ev.batteryAgeMonths != null && st.batteryInstallEpochDay != null) {
+                    details.add("Ηλικία: ${MaintenanceEvaluator.formatMonthsAsYearsMonths(ev.batteryAgeMonths)} (${MaintenanceEvaluator.formatDate(st.batteryInstallEpochDay)})")
+                    details.add("Συνιστώμενος έλεγχος στα 3,5–4 έτη")
+                } else {
+                    details.add("Δεν έχει καταχωρηθεί ημερομηνία τοποθέτησης.")
+                }
+                if (st.batteryNote.isNotBlank()) details.add("Τύπος: ${st.batteryNote}")
+            }
+            else -> {
+                title = "Υγραέριο (LPG)"
+                val st = prefs.getLpgTankState()
+                val ev = MaintenanceEvaluator.evaluateLpgTank(st, odo)
+                status = ev.status
+                details.add("Αυτονομία δεξαμενής: ${MaintenanceEvaluator.formatKmWhole(st.rangeKm)}")
+                ev.remainingKm?.let { rem ->
+                    val pct = ev.percentRemaining ?: 0
+                    details.add(
+                        if (rem <= 0.0) "Ώρα για γέμισμα (υπέρβαση ${MaintenanceEvaluator.formatKmWhole(kotlin.math.abs(rem))})"
+                        else "Απομένουν περίπου ${MaintenanceEvaluator.formatKmWhole(rem)} ($pct%)"
+                    )
+                } ?: details.add("Πατήστε «Γέμισα φουλ» μετά τον ανεφοδιασμό.")
+            }
+        }
+
+        val (statusColor, _) = UiTheme.statusColors(p, status)
+        val statusRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = UiTheme.dp(activity, 8) }
+        }
+        statusRow.addView(UiTheme.statusDot(activity, statusColor, 9))
+        statusRow.addView(TextView(activity).apply {
+            text = MaintenanceEvaluator.formatStatusLabel(status)
+            setTextColor(if (status == MaintenanceStatus.OK || status == MaintenanceStatus.UNKNOWN) p.textPrimary else statusColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        container.addView(statusRow)
+
+        container.addView(TextView(activity).apply {
+            text = details.joinToString("\n")
+            setTextColor(p.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setLineSpacing(UiTheme.dp(activity, 3).toFloat(), 1f)
+            setPadding(0, 0, 0, UiTheme.dp(activity, 14))
+        })
+
+        val dialog = UiTheme.dialogBuilder(activity, p)
+            .setTitle(title)
+            .setView(ScrollView(activity).apply { addView(container) })
+            .setNegativeButton("Κλείσιμο", null)
+            .create()
+
+        fun addActionBtn(label: String, primary: Boolean = false, onClick: () -> Unit) {
+            container.addView(UiTheme.createButton(activity, p, label, primary = primary).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = UiTheme.dp(activity, 8) }
+                setOnClickListener {
+                    dialog.dismiss()
+                    onClick()
+                }
+            })
+        }
+
+        when (kind) {
+            "oil" -> {
+                addActionBtn("Έγινε έλεγχος (Εντάξει)", primary = true) {
+                    prefs.recordOilCheck(odo.roundToLong().toDouble(), today, null)
+                    AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
+                    Toast.makeText(activity, "Καταχωρήθηκε έλεγχος λαδιού.", Toast.LENGTH_SHORT).show()
+                    onChanged()
+                }
+                addActionBtn("+ Συμπλήρωμα λαδιού") { showOilTopUpDialog(activity, p, prefs, onChanged) }
+                addActionBtn("Διάστημα ελέγχου") { showOilSettingsDialog(activity, p, prefs, onChanged) }
+            }
+            "tires" -> {
+                addActionBtn("Νέο σετ ελαστικών", primary = true) { showNewTireSetDialog(activity, p, prefs, onChanged) }
+                addActionBtn("Εναλλαγή μπρος-πίσω") {
+                    val curr = prefs.getTireBatteryState()
+                    prefs.saveTireBatteryState(curr.copy(tireLastRotationKm = odo.roundToLong().toDouble(), tireNotifiedCycleKey = null))
+                    AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
+                    Toast.makeText(activity, "Καταχωρήθηκε εναλλαγή ελαστικών.", Toast.LENGTH_SHORT).show()
+                    onChanged()
+                }
+                addActionBtn("Ρυθμίσεις ελαστικών") { showTiresSettingsDialog(activity, p, prefs, onChanged) }
+            }
+            "battery" -> {
+                addActionBtn("Άλλαξα μπαταρία σήμερα", primary = true) {
+                    val curr = prefs.getTireBatteryState()
+                    prefs.saveTireBatteryState(curr.copy(batteryInstallEpochDay = today, batteryNotifiedCycleKey = null))
+                    AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext, today) }
+                    Toast.makeText(activity, "Καταχωρήθηκε νέα μπαταρία 12V.", Toast.LENGTH_SHORT).show()
+                    onChanged()
+                }
+                addActionBtn("Ρυθμίσεις μπαταρίας") { showBatterySettingsDialog(activity, p, prefs, onChanged) }
+            }
+            else -> {
+                addActionBtn("Γέμισα φουλ υγραέριο", primary = true) {
+                    prefs.markLpgFilled(odo.roundToLong().toDouble(), today)
+                    AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
+                    Toast.makeText(activity, "Μηδενίστηκε ο μετρητής υγραερίου!", Toast.LENGTH_SHORT).show()
+                    onChanged()
+                }
+                addActionBtn("Ρυθμίσεις LPG") { showLpgTankSettingsDialog(activity, p, prefs, onChanged) }
+            }
+        }
+        dialog.show()
+    }
+
     private fun fieldLabel(activity: Activity, p: ThemePalette, label: String): TextView {
         return TextView(activity).apply {
             text = label

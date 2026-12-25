@@ -492,4 +492,158 @@ object UiTheme {
             }
         }
     }
+
+    fun insetDivider(context: Context, p: ThemePalette, startMarginDp: Int = 16): View {
+        return View(context).apply {
+            setBackgroundColor(p.cardBorder)
+            alpha = if (p.isDark) 0.72f else 0.85f
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(context, 1)
+            ).apply {
+                marginStart = dp(context, startMarginDp)
+            }
+        }
+    }
+
+    fun createGroupedSurface(context: Context, p: ThemePalette, bottomMarginDp: Int = 14): LinearLayout {
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedRect(context, p.cardBg, 16, p.cardBorder, 1)
+            clipToOutline = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(context, bottomMarginDp)
+            }
+        }
+    }
+
+    fun statusDot(context: Context, color: Int, sizeDp: Int = 8): View {
+        val sz = dp(context, sizeDp)
+        return View(context).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(color)
+            }
+            layoutParams = LinearLayout.LayoutParams(sz, sz).apply {
+                marginEnd = dp(context, 12)
+            }
+        }
+    }
+
+    fun sectionHeaderRow(
+        context: Context,
+        p: ThemePalette,
+        title: String,
+        actionLabel: String? = null,
+        onAction: (() -> Unit)? = null
+    ): LinearLayout {
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(context, 4), dp(context, 6), dp(context, 2), dp(context, 6))
+            addView(TextView(context).apply {
+                text = title
+                setTextColor(p.textPrimary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            if (actionLabel != null && onAction != null) {
+                addView(TextView(context).apply {
+                    text = actionLabel
+                    setTextColor(p.accent)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    gravity = Gravity.CENTER
+                    isClickable = true
+                    isFocusable = true
+                    minHeight = dp(context, 40)
+                    background = rippleBg(context, android.graphics.Color.TRANSPARENT, 8)
+                    setPadding(dp(context, 10), dp(context, 6), dp(context, 10), dp(context, 6))
+                    setOnClickListener { onAction() }
+                })
+            }
+        }
+    }
+
+    fun createListRow(
+        context: Context,
+        p: ThemePalette,
+        title: String,
+        subtitle: String? = null,
+        trailingText: String? = null,
+        trailingColor: Int? = null,
+        statusDotColor: Int? = null,
+        showChevron: Boolean = true,
+        onClick: (() -> Unit)? = null
+    ): LinearLayout {
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(context, 56)
+            setPadding(dp(context, 16), dp(context, 12), dp(context, 14), dp(context, 12))
+            if (onClick != null) {
+                isClickable = true
+                isFocusable = true
+                background = rippleBg(context, android.graphics.Color.TRANSPARENT, 0)
+                setOnClickListener { onClick() }
+            }
+            if (statusDotColor != null) {
+                addView(statusDot(context, statusDotColor, 8))
+            }
+            val textCol = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(context, 10)
+                }
+            }
+            textCol.addView(TextView(context).apply {
+                text = title
+                setTextColor(p.textPrimary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                typeface = Typeface.DEFAULT_BOLD
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            if (!subtitle.isNullOrBlank()) {
+                textCol.addView(TextView(context).apply {
+                    text = subtitle
+                    setTextColor(p.textSecondary)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setPadding(0, dp(context, 2), 0, 0)
+                })
+            }
+            addView(textCol)
+            if (!trailingText.isNullOrBlank()) {
+                addView(TextView(context).apply {
+                    text = trailingText
+                    setTextColor(trailingColor ?: p.textSecondary)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    maxLines = 1
+                    gravity = Gravity.END
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        if (showChevron) marginEnd = dp(context, 6)
+                    }
+                })
+            }
+            if (showChevron) {
+                addView(TextView(context).apply {
+                    text = "›"
+                    setTextColor(p.textSecondary)
+                    alpha = 0.55f
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                    gravity = Gravity.CENTER
+                })
+            }
+        }
+    }
 }
