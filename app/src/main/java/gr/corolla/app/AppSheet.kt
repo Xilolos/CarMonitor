@@ -135,6 +135,14 @@ object AppSheet {
         }
         card.layoutParams = cardLp
 
+        data class SheetTransform(
+            val tx: Float,
+            val ty: Float,
+            val sx: Float,
+            val sy: Float,
+            val alpha: Float
+        )
+
         var topInset = 0
         var bottomInset = 0
         var imeInset = 0
@@ -142,6 +150,7 @@ object AppSheet {
         var anchorCenterX = -1f
         var anchorW = 0
         var anchorH = 0
+        var positionedExpandTop = -1
 
         if (anchor != null && anchor.isAttachedToWindow && anchor.width > 0 && anchor.height > 0) {
             val loc = IntArray(2)
@@ -174,9 +183,8 @@ object AppSheet {
             }
         }
 
-        fun positionExpandCard() {
-            if (mode != SheetMode.CONTAINER_EXPAND) return
-            val measuredH = card.measuredHeight.takeIf { it > 0 } ?: return
+        fun computeExpandTop(): Int {
+            val measuredH = card.height.takeIf { it > 0 } ?: card.measuredHeight
             val safeTop = topInset + UiTheme.dp(activity, 12)
             val safeBottom = screenH - maxOf(bottomInset, imeInset) - UiTheme.dp(activity, 12)
             val targetTop = if (anchorCenterY > 0f) {
@@ -184,11 +192,52 @@ object AppSheet {
             } else {
                 ((safeTop + safeBottom) - measuredH) / 2
             }
-            val clampedTop = targetTop.coerceIn(safeTop, (safeBottom - measuredH).coerceAtLeast(safeTop))
+            return targetTop.coerceIn(safeTop, (safeBottom - measuredH).coerceAtLeast(safeTop))
+        }
+
+        fun positionExpandCard(): Boolean {
+            if (mode != SheetMode.CONTAINER_EXPAND) return false
+            val measuredH = card.height.takeIf { it > 0 } ?: card.measuredHeight
+            if (measuredH <= 0) return false
+            val clampedTop = computeExpandTop()
+            positionedExpandTop = clampedTop
             val lp = card.layoutParams as FrameLayout.LayoutParams
-            if (lp.topMargin != clampedTop) {
+            return if (lp.topMargin != clampedTop) {
                 lp.topMargin = clampedTop
                 card.layoutParams = lp
+                true
+            } else {
+                false
+            }
+        }
+
+        fun computeClosedTransform(): SheetTransform {
+            val cardW = card.width.takeIf { it > 0 } ?: card.measuredWidth
+            val cardH = card.height.takeIf { it > 0 } ?: card.measuredHeight
+            return if (mode == SheetMode.CONTAINER_EXPAND && anchorCenterY > 0f && cardW > 0 && cardH > 0) {
+                val rootLoc = IntArray(2)
+                root.getLocationInWindow(rootLoc)
+                val anchorXInRoot = anchorCenterX - rootLoc[0]
+                val anchorYInRoot = anchorCenterY - rootLoc[1]
+                val topInRoot = if (positionedExpandTop >= 0) positionedExpandTop else card.top
+                val cardCenterX = root.width * 0.5f
+                val cardCenterY = topInRoot + cardH * 0.5f
+                SheetTransform(
+                    tx = anchorXInRoot - cardCenterX,
+                    ty = anchorYInRoot - cardCenterY,
+                    sx = (anchorW.toFloat() / cardW.toFloat()).coerceIn(0.42f, 1f),
+                    sy = (anchorH.toFloat() / cardH.toFloat()).coerceIn(0.18f, 1f),
+                    alpha = 0f
+                )
+            } else {
+                val slideDist = (cardH.takeIf { it > 0 } ?: UiTheme.dp(activity, 320)).toFloat()
+                SheetTransform(
+                    tx = 0f,
+                    ty = slideDist,
+                    sx = 0.96f,
+                    sy = 0.96f,
+                    alpha = 0.6f
+                )
             }
         }
 
@@ -216,39 +265,27 @@ object AppSheet {
                 return
             }
 
+            val closeState = computeClosedTransform()
+            val closeDuration = 200L
+            card.pivotX = (card.width.takeIf { it > 0 } ?: card.measuredWidth) * 0.5f
+            card.pivotY = (card.height.takeIf { it > 0 } ?: card.measuredHeight) * 0.5f
+
             backdrop.animate()
                 .alpha(0f)
-                .setDuration(175L)
+                .setDuration(closeDuration)
                 .setInterpolator(AppMotion.ACCELERATE_EXIT)
                 .start()
 
-            if (mode == SheetMode.CONTAINER_EXPAND && anchorCenterY > 0f && card.height > 0) {
-                val cardLoc = IntArray(2)
-                card.getLocationInWindow(cardLoc)
-                val targetDx = anchorCenterX - (cardLoc[0] + card.width * 0.5f)
-                val targetDy = anchorCenterY - (cardLoc[1] + card.height * 0.5f)
-                val sx = (anchorW.toFloat() / card.width.toFloat()).coerceIn(0.45f, 1f)
-                val sy = (anchorH.toFloat() / card.height.toFloat()).coerceIn(0.20f, 1f)
-                card.animate()
-                    .translationX(targetDx * 0.65f)
-                    .translationY(targetDy)
-                    .scaleX(sx)
-                    .scaleY(sy)
-                    .alpha(0f)
-                    .setDuration(175L)
-                    .setInterpolator(AppMotion.ACCELERATE_EXIT)
-                    .withEndAction { finishDismiss() }
-                    .start()
-            } else {
-                val slideOut = (card.height.takeIf { it > 0 } ?: UiTheme.dp(activity, 320)).toFloat()
-                card.animate()
-                    .translationY(slideOut)
-                    .alpha(0.6f)
-                    .setDuration(180L)
-                    .setInterpolator(AppMotion.ACCELERATE_EXIT)
-                    .withEndAction { finishDismiss() }
-                    .start()
-            }
+            card.animate()
+                .translationX(closeState.tx)
+                .translationY(closeState.ty)
+                .scaleX(closeState.sx)
+                .scaleY(closeState.sy)
+                .alpha(closeState.alpha)
+                .setDuration(closeDuration)
+                .setInterpolator(AppMotion.ACCELERATE_EXIT)
+                .withEndAction { finishDismiss() }
+                .start()
         }
 
         val handle = object : Handle {
@@ -480,13 +517,21 @@ object AppSheet {
         dialog.setContentView(root)
         dialog.show()
 
-        // Entrance animation once card has been laid out
+        // Entrance animation once card has been laid out (exact mirror of performDismiss)
+        var didStartEnter = false
         card.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
-                card.viewTreeObserver.removeOnPreDrawListener(this)
-                if (mode == SheetMode.CONTAINER_EXPAND) {
-                    positionExpandCard()
+                if (didStartEnter) {
+                    card.viewTreeObserver.removeOnPreDrawListener(this)
+                    return true
                 }
+                if (mode == SheetMode.CONTAINER_EXPAND && positionExpandCard()) {
+                    // Wait one layout pass so card.top matches the clamped position cleanly
+                    return false
+                }
+                didStartEnter = true
+                card.viewTreeObserver.removeOnPreDrawListener(this)
+
                 if (!AppMotion.animationsEnabled(activity)) {
                     backdrop.alpha = 1f
                     card.alpha = 1f
@@ -497,53 +542,32 @@ object AppSheet {
                     return true
                 }
 
+                val openState = computeClosedTransform()
+                val openDuration = 240L
+                card.pivotX = (card.width.takeIf { it > 0 } ?: card.measuredWidth) * 0.5f
+                card.pivotY = (card.height.takeIf { it > 0 } ?: card.measuredHeight) * 0.5f
+
                 backdrop.alpha = 0f
                 backdrop.animate()
                     .alpha(1f)
-                    .setDuration(220L)
-                    .setInterpolator(AppMotion.FAST_OUT_SLOW_IN)
+                    .setDuration(openDuration)
+                    .setInterpolator(AppMotion.DECELERATE_EMPHASIZED)
                     .start()
 
-                if (mode == SheetMode.CONTAINER_EXPAND && anchorCenterY > 0f && card.height > 0 && card.width > 0) {
-                    val cardLoc = IntArray(2)
-                    card.getLocationInWindow(cardLoc)
-                    val dx = anchorCenterX - (cardLoc[0] + card.width * 0.5f)
-                    val dy = anchorCenterY - (cardLoc[1] + card.height * 0.5f)
-                    val sx = (anchorW.toFloat() / card.width.toFloat()).coerceIn(0.45f, 1f)
-                    val sy = (anchorH.toFloat() / card.height.toFloat()).coerceIn(0.20f, 1f)
-                    card.translationX = dx * 0.5f
-                    card.translationY = dy
-                    card.scaleX = sx
-                    card.scaleY = sy
-                    card.alpha = 0.65f
-                    card.animate()
-                        .translationX(0f)
-                        .translationY(0f)
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .alpha(1f)
-                        .setDuration(240L)
-                        .setInterpolator(AppMotion.DECELERATE_EMPHASIZED)
-                        .start()
-                } else {
-                    val startY = if (anchorCenterY > 0f && anchorCenterY < screenH * 0.72f) {
-                        (card.height.coerceAtLeast(UiTheme.dp(activity, 240)) * 0.45f)
-                    } else {
-                        card.height.takeIf { it > 0 }?.toFloat() ?: UiTheme.dp(activity, 320).toFloat()
-                    }
-                    card.translationY = startY
-                    card.scaleX = 0.96f
-                    card.scaleY = 0.96f
-                    card.alpha = 0.7f
-                    card.animate()
-                        .translationY(0f)
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .alpha(1f)
-                        .setDuration(240L)
-                        .setInterpolator(AppMotion.DECELERATE_EMPHASIZED)
-                        .start()
-                }
+                card.translationX = openState.tx
+                card.translationY = openState.ty
+                card.scaleX = openState.sx
+                card.scaleY = openState.sy
+                card.alpha = openState.alpha
+                card.animate()
+                    .translationX(0f)
+                    .translationY(0f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .alpha(1f)
+                    .setDuration(openDuration)
+                    .setInterpolator(AppMotion.DECELERATE_EMPHASIZED)
+                    .start()
                 return true
             }
         })

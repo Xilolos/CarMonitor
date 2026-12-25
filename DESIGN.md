@@ -86,3 +86,5 @@ Bottom Navigation (4 clear destinations, zero buried 3-way sub-tabs):
   - **`AppSnackbar`** replaces transient `Toast` confirmations with Undo (`Αναίρεση`) support for 1-tap logs and deletions.
 - **Keyboard-Free Tactile Inputs (`TactileControls.kt`)**:
   - Prefer `RulerSliderView` (horizontal vernier ruler with fling & haptics), press-and-hold accelerating `Stepper`, `AlarmWheelPicker` (year/discrete), reusable 6-reel `OdometerDrumPicker`, `HueColorSliderView`, and smart history/preset chips over raw numeric `EditText`s. Keep a subtle `⌨` fallback toggle for exact rare values.
+- **Playful Companion (`NavCarView.kt`, v2.3.0)**:
+  - Compact theme-colored (`palette.accent`) cartoony car riding the `1dp` hairline road right above the 4-tab bottom bar (hidden in `← Ρυθμίσεις`). Driven by an underdamped spring-damper physics loop (stops cleanly when settled), with launch wheelie/nose-dip, squash & stretch, spinning spokes, smoke puffs, headlights, brake lights, bright white reverse lights when going backward, and tap-to-honk bounce. Honors `ANIMATOR_DURATION_SCALE`.

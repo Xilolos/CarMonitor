@@ -61,7 +61,7 @@ class MainActivity : Activity(), TrackingState.Listener {
     private lateinit var settingsHeader: LinearLayout
     private lateinit var mainScroll: ScrollView
     private lateinit var settingsScroll: ScrollView
-    private lateinit var bottomDivider: View
+    private lateinit var navCarView: NavCarView
     private lateinit var bottomBar: FrameLayout
     private lateinit var navIndicatorPill: View
     private lateinit var snackbarHost: FrameLayout
@@ -73,6 +73,7 @@ class MainActivity : Activity(), TrackingState.Listener {
     private val tabViews = ArrayList<NavTabView>(4)
     private var currentTab = 0
     private var isSettingsOpen = false
+    private var lastBottomInset = 0
 
     // Main header
     private lateinit var headerTitleView: TextView
@@ -476,22 +477,25 @@ class MainActivity : Activity(), TrackingState.Listener {
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         )
 
-        bottomDivider = View(this).apply {
-            setBackgroundColor(palette.cardBorder)
+        navCarView = NavCarView(this).apply {
+            setPalette(palette)
+            setTabCount(4)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                UiTheme.dp(this@MainActivity, 1)
+                LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
         bottomBar = buildBottomBar()
 
         val sidePad = UiTheme.dp(this, 16)
         val topPad = UiTheme.dp(this, 12)
+        val barSidePad = UiTheme.dp(this, 6)
         mainHeader.setPadding(sidePad, UiTheme.dp(this, 8), UiTheme.dp(this, 6), UiTheme.dp(this, 8))
         settingsHeader.setPadding(UiTheme.dp(this, 6), UiTheme.dp(this, 8), sidePad, UiTheme.dp(this, 8))
         contentHost.setPadding(sidePad, topPad, sidePad, UiTheme.dp(this, 24))
         settingsHost.setPadding(sidePad, topPad, sidePad, UiTheme.dp(this, 28))
-        bottomBar.setPadding(UiTheme.dp(this, 6), UiTheme.dp(this, 4), UiTheme.dp(this, 6), UiTheme.dp(this, 6))
+        bottomBar.setPadding(barSidePad, UiTheme.dp(this, 4), barSidePad, UiTheme.dp(this, 6))
+        navCarView.setHorizontalPadding(barSidePad)
 
         snackbarHost = FrameLayout(this).apply {
             tag = AppSnackbar.HOST_TAG
@@ -502,7 +506,7 @@ class MainActivity : Activity(), TrackingState.Listener {
             ).apply {
                 marginStart = sidePad
                 marginEnd = sidePad
-                bottomMargin = UiTheme.dp(this@MainActivity, 72)
+                bottomMargin = UiTheme.dp(this@MainActivity, 102)
             }
         }
 
@@ -524,15 +528,17 @@ class MainActivity : Activity(), TrackingState.Listener {
                 @Suppress("DEPRECATION")
                 rightInset = insets.systemWindowInsetRight
             }
+            lastBottomInset = bottomInset
             mainHeader.setPadding(sidePad + leftInset, UiTheme.dp(this, 8) + topInset, UiTheme.dp(this, 6) + rightInset, UiTheme.dp(this, 8))
             settingsHeader.setPadding(UiTheme.dp(this, 6) + leftInset, UiTheme.dp(this, 8) + topInset, sidePad + rightInset, UiTheme.dp(this, 8))
             contentHost.setPadding(sidePad + leftInset, topPad, sidePad + rightInset, UiTheme.dp(this, 24))
             settingsHost.setPadding(sidePad + leftInset, topPad, sidePad + rightInset, UiTheme.dp(this, 28) + bottomInset)
-            bottomBar.setPadding(UiTheme.dp(this, 6) + leftInset, UiTheme.dp(this, 4), UiTheme.dp(this, 6) + rightInset, UiTheme.dp(this, 6) + bottomInset)
+            bottomBar.setPadding(barSidePad + leftInset, UiTheme.dp(this, 4), barSidePad + rightInset, UiTheme.dp(this, 6) + bottomInset)
+            navCarView.setHorizontalPadding(barSidePad + leftInset, barSidePad + rightInset)
             (snackbarHost.layoutParams as FrameLayout.LayoutParams).apply {
                 marginStart = sidePad + leftInset
                 marginEnd = sidePad + rightInset
-                bottomMargin = UiTheme.dp(this@MainActivity, if (isSettingsOpen) 16 else 72) + bottomInset
+                bottomMargin = UiTheme.dp(this@MainActivity, if (isSettingsOpen) 16 else 102) + bottomInset
             }
             snackbarHost.requestLayout()
             insets
@@ -543,7 +549,7 @@ class MainActivity : Activity(), TrackingState.Listener {
         outer.addView(headerHairline)
         outer.addView(mainScroll)
         outer.addView(settingsScroll)
-        outer.addView(bottomDivider)
+        outer.addView(navCarView)
         outer.addView(bottomBar)
         rootFrame.addView(outer)
         rootFrame.addView(snackbarHost)
@@ -783,8 +789,13 @@ class MainActivity : Activity(), TrackingState.Listener {
         settingsHeader.visibility = if (isSettingsOpen) View.VISIBLE else View.GONE
         mainScroll.visibility = if (isSettingsOpen) View.GONE else View.VISIBLE
         settingsScroll.visibility = if (isSettingsOpen) View.VISIBLE else View.GONE
-        bottomDivider.visibility = if (isSettingsOpen) View.GONE else View.VISIBLE
+        navCarView.visibility = if (isSettingsOpen) View.GONE else View.VISIBLE
         bottomBar.visibility = if (isSettingsOpen) View.GONE else View.VISIBLE
+        if (::snackbarHost.isInitialized) {
+            val lp = snackbarHost.layoutParams as FrameLayout.LayoutParams
+            lp.bottomMargin = UiTheme.dp(this, if (isSettingsOpen) 16 else 102) + lastBottomInset
+            snackbarHost.layoutParams = lp
+        }
         if (animate) {
             if (isSettingsOpen) {
                 AppMotion.animateScreenTransition(settingsScroll, settingsHeader, forward = true)
@@ -827,6 +838,9 @@ class MainActivity : Activity(), TrackingState.Listener {
             }
         }
         moveNavIndicator(index, animate = animate && prevTab != index)
+        if (::navCarView.isInitialized) {
+            navCarView.driveToTab(index, animate = animate && prevTab != index)
+        }
         if (animate && prevTab != index) {
             AppMotion.animateTabEntrance(activeView, dir)
         }
