@@ -16,7 +16,7 @@
 | Project root | `/Users/giannis/Documents/Code/CorollaApp` (repo: `https://github.com/Xilolos/CarMonitor`) |
 | `applicationId` / `namespace` | Release: `gr.corolla.app` • Debug: `gr.corolla.app.debug` (namespace: `gr.corolla.app`) |
 | App name | Release: `CarMonitor` (`app/src/main/res/values/strings.xml`) • Debug: `CarMonitor Debug` (`app/src/debug/res/values/strings.xml`) |
-| Current version | `versionCode = 13`, `versionName = "2.3.1"` (Debug suffix `-debug`) (`app/build.gradle.kts`) |
+| Current version | `versionCode = 14`, `versionName = "2.4.0"` (Debug suffix `-debug`) (`app/build.gradle.kts`) |
 | SDK versions | `minSdk = 29`, `targetSdk = 34`, `compileSdk = 34` |
 | Toolchain | AGP `8.5.2`, Kotlin `1.9.24`, Gradle `8.7`, JDK `17` |
 | Gradle flags | `org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8`, `android.overridePathCheck=true`, `android.nonTransitiveRClass=true` |
@@ -48,24 +48,27 @@ export ANDROID_SDK_ROOT="/Users/giannis/Library/Android/sdk"
 ### Legacy Windows Note
 If building on Windows under a non-ASCII path (e.g. `D:\Έγγραφα\...`), run Gradle through a temporary ASCII NTFS junction (`cmd /c mklink /J ...`) and remove it with `cmd /c rmdir` (never `Remove-Item -Recurse`).
 
-### Latest Verified Build & Test Status (2026-12-25)
+### Latest Verified Build & Test Status (2026-12-26)
 - Command: `clean testDebugUnitTest assembleDebug assembleRelease --no-daemon --console=plain` -> **BUILD SUCCESSFUL** (0 Kotlin warnings).
-- Unit tests: **41/41 passed** (`0` failures, `0` errors, `0` skipped):
+- Unit tests: **44/44 passed** (`0` failures, `0` errors, `0` skipped):
   - `app/build/test-results/testDebugUnitTest/TEST-gr.corolla.app.AppUpdaterTest.xml`: **4/4**
   - `app/build/test-results/testDebugUnitTest/TEST-gr.corolla.app.DistanceFilterTest.xml`: **4/4**
   - `app/build/test-results/testDebugUnitTest/TEST-gr.corolla.app.JsonCodecTest.xml`: **8/8**
   - `app/build/test-results/testDebugUnitTest/TEST-gr.corolla.app.MaintenanceEvaluatorTest.xml`: **25/25**
+  - `app/build/test-results/testDebugUnitTest/TEST-gr.corolla.app.OnboardingLogicTest.xml`: **3/3**
 - Output APKs (both verified with `apksigner verify`):
-  - Debug: `app/build/outputs/apk/debug/app-debug.apk` / `CarMonitor-v2.3.1-debug.apk` (`3,352,436` bytes, `gr.corolla.app.debug`, `versionCode = 13`, `versionName = "2.3.1-debug"`).
-  - Release (R8 minified + resource shrunk + signed): `app/build/outputs/apk/release/app-release.apk` / `CarMonitor-v2.3.1-release.apk` (`461,681` bytes, `gr.corolla.app`, `versionCode = 13`, `versionName = "2.3.1"`).
+  - Debug: `app/build/outputs/apk/debug/app-debug.apk` / `CarMonitor-v2.4.0-debug.apk` (`3,422,428` bytes, `gr.corolla.app.debug`, `versionCode = 14`, `versionName = "2.4.0-debug"`).
+  - Release (R8 minified + resource shrunk + signed): `app/build/outputs/apk/release/app-release.apk` / `CarMonitor-v2.4.0-release.apk` (`485,945` bytes, `gr.corolla.app`, `versionCode = 14`, `versionName = "2.4.0"`).
 
 ---
 
 ## 3. Complete File Map
 
-### Kotlin Sources (`app/src/main/java/gr/corolla/app/` — 31 files)
+### Kotlin Sources (`app/src/main/java/gr/corolla/app/` — 33 files)
 | File | Responsibility |
 | --- | --- |
+| `OnboardingLogic.kt` | Pure JVM-testable onboarding model & helpers: `OnboardingStep` (`WELCOME`, `VEHICLE`, `ODOMETER`, `PERMISSIONS`, `BLUETOOTH`), `OnboardingReadiness`, `buildSchedulePreviewSummary`, and `evaluateReadiness` across API 29–34. |
+| `OnboardingController.kt` | Full-screen 5-step guided onboarding overlay (`WELCOME` value intro + preview `OdometerView`, `VEHICLE` make/model/year wheel/fuel/timing + live schedule summary, `ODOMETER` live style switcher + 6-reel drum, `PERMISSIONS` sequential Android 11–14+ requests with clear Greek rationale & permanent-denial App Settings fallback, `BLUETOOTH` device picker + auto-tracking switch + Companion + setup summary), smooth directional transitions, insets support, and re-launchable from Settings. |
 | `NavCarView.kt` | Pure-Canvas cartoony compact car riding above the bottom navigation bar (`34dp` strip with hairline road). Driven by a frame-stepped underdamped spring-damper physics loop (`postOnAnimation`, zero idle CPU): launch wheelie/nose-dip, velocity squash & stretch, acceleration-driven pitch, suspension bounce, road rumble, spinning wheel spokes, exhaust/brake smoke puffs, warm headlight beam, flaring red brake lights, bright **white reverse lights** gated strictly on `tripDirection < 0` (only when navigating to a tab to the left — never on forward overshoot pullback!), tap-to-honk bounce Easter egg, painted in exact solid `palette.accent` with subtle roof sheen, synced in `refreshAllUi()`, and honors Remove Animations. |
 | `AppMotion.kt` | Motion engine (`FAST_OUT_SLOW_IN`, `DECELERATE_EMPHASIZED`, `ACCELERATE_EXIT`), `animationsEnabled` check respecting Android Remove Animations, `CLOCK_TICK`/`CONFIRM` haptics, directional tab/screen slides, KPI value count-up, odometer style morph, and nav icon pop. |
 | `AppSheet.kt` | Hybrid in-app overlay system (`SheetMode.CONTAINER_EXPAND` originating from tapped `anchor: View` coordinates + `SheetMode.BOTTOM_SHEET` with drag handle & swipe-down dismiss) with **exact symmetric open/close transform math** (`computeClosedTransform`, `rootLoc` alignment, `positionExpandCard` pre-draw layout wait), sticky footer, inline error banner, and `AppSnackbar` with `Αναίρεση` (Undo). |
@@ -112,11 +115,12 @@ If building on Windows under a non-ASCII path (e.g. `D:\Έγγραφα\...`), ru
 - `android:allowBackup="false"`.
 - Components: `MainActivity`, `TrackingService` (`location`), `CarCompanionService`, `BluetoothWakeReceiver`, `BootReceiver`, `MaintenanceAlarmReceiver`, `UpdateInstallReceiver`.
 
-### Unit Tests (`app/src/test/java/gr/corolla/app/` — 4 files, 41 tests total)
+### Unit Tests (`app/src/test/java/gr/corolla/app/` — 5 files, 44 tests total)
 - `AppUpdaterTest.kt` (4 tests)
 - `DistanceFilterTest.kt` (4 tests)
 - `JsonCodecTest.kt` (8 tests)
 - `MaintenanceEvaluatorTest.kt` (25 tests)
+- `OnboardingLogicTest.kt` (3 tests)
 
 ---
 
@@ -196,3 +200,4 @@ If building on Windows under a non-ASCII path (e.g. `D:\Έγγραφα\...`), ru
 | 2026-12-25 | v2.2.0 (`versionCode 11`): Full Motion System (`AppMotion.kt` directional tab/screen slides, sliding bottom-nav indicator & segmented control pills, KPI counting, odometer style morph, haptics), Hybrid Integrated Sheets (`AppSheet.kt` origin `CONTAINER_EXPAND` + swipeable `BOTTOM_SHEET`, `AppSnackbar` with Undo), keyboard-free Tactile Controls (`TactileControls.kt` `RulerSliderView`, accelerating `Stepper`, `AlarmWheelPicker`, 6-reel `OdometerDrumPicker`, `HueColorSliderView`, recent-workshop/oil chips), migrated LPG 10-year tank from Documents to Maintenance (`CURRENT_DEFAULTS_VERSION = 4`), and added user-extensible Custom Periodic Checks (`CustomCheckItem` + presets + notifications + backup JSON). | 41/41 |
 | 2026-12-25 | v2.3.0 (`versionCode 12`): Fixed symmetric open/close transform math in `AppSheet.kt` (`rootLoc` offset, pre-draw layout wait for `CONTAINER_EXPAND`, identical closed `TransformState` for both `CONTAINER_EXPAND` and `BOTTOM_SHEET`), and added pure-Canvas cartoony `NavCarView.kt` above the bottom navigation bar with spring-damper physics, launch wheelie/nose-dip, squash & stretch, spinning wheels, exhaust/brake smoke puffs, headlights, flaring brake lights, bright white reverse lights when going left, and tap-to-honk bounce. | 41/41 |
 | 2026-12-25 | v2.3.1 (`versionCode 13`): `NavCarView.kt` reverse lights now gate strictly on `tripDirection < 0` (never flash on forward overshoot pullback) and chassis uses pure solid user-selected `palette.accent` (with subtle roof sheen instead of heavy white gradient wash), synced in `MainActivity.refreshAllUi()`. | 41/41 |
+| 2026-12-26 | v2.4.0 (`versionCode 14`): Full-screen 5-step guided Onboarding (`OnboardingLogic.kt`, `OnboardingController.kt`, `PrefsRepository.isOnboardingCompleted()`): introduces app value, configures vehicle with live tailored schedule preview, odometer & style with live preview drum, sequential Android 11–14+ permissions with clear Greek rationale & permanent-denial fallback, optional Bluetooth/Companion setup & summary, saved state restoration, deferred auto-update prompt while onboarding is open, re-launchable from Settings (`Οδηγός αρχικής ρύθμισης`), plus `OnboardingLogicTest.kt`. | 44/44 |

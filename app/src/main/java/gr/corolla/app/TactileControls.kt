@@ -967,7 +967,8 @@ object TactileControls {
         p: ThemePalette,
         initialKm: Double,
         titleLabel: String = "ODO • ΜΗΧΑΝΙΚΟ ΟΔΟΜΕΤΡΟ",
-        wheelHeightDp: Int = 128
+        wheelHeightDp: Int = 128,
+        onChanged: ((Double) -> Unit)? = null
     ): OdometerDrumController {
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -1038,6 +1039,7 @@ object TactileControls {
         fun updatePreview() {
             val combined = MaintenanceEvaluator.combineOdometerDigits(IntArray(6) { pickers[it].value })
             livePreview.text = MaintenanceEvaluator.formatKmWhole(combined)
+            onChanged?.invoke(combined.toDouble())
         }
 
         val textSizePx = TypedValue.applyDimension(

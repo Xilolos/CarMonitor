@@ -63,6 +63,9 @@ class MainActivity : Activity(), TrackingState.Listener {
     private lateinit var settingsScroll: ScrollView
     private lateinit var navCarView: NavCarView
     private lateinit var bottomBar: FrameLayout
+    private lateinit var onboardingController: OnboardingController
+    private var isOnboardingOpen = false
+    private var onboardingStep = 0
     private lateinit var navIndicatorPill: View
     private lateinit var snackbarHost: FrameLayout
 
@@ -178,6 +181,8 @@ class MainActivity : Activity(), TrackingState.Listener {
             selectedTripEpochDay = it.getLong(STATE_TRIP_ANCHOR_DAY, today).coerceAtMost(today)
             tripHistoryScope = it.getInt(STATE_TRIP_HISTORY_SCOPE, 0).coerceIn(0, 1)
             permissionsExpanded = it.getBoolean(STATE_PERMS_EXPANDED, false)
+            isOnboardingOpen = it.getBoolean(STATE_ONBOARDING_OPEN, false)
+            onboardingStep = it.getInt(STATE_ONBOARDING_STEP, 0).coerceIn(0, OnboardingStep.values().lastIndex)
         }
 
         setContentView(buildRootLayout())
@@ -187,18 +192,12 @@ class MainActivity : Activity(), TrackingState.Listener {
         refreshAllUi()
         handleAutoStartIntent(intent)
 
-        if (savedInstanceState == null && !prefs.isVehicleConfigured()) {
-            mainScroll.post {
-                if (!isFinishing && !isDestroyed) {
-                    AppDialogs.showVehicleSetupWizard(
-                        activity = this,
-                        p = palette,
-                        prefs = prefs,
-                        isFirstRun = true,
-                        onCompleted = { refreshAllUi() }
-                    )
-                }
-            }
+        if (isOnboardingOpen) {
+            onboardingController.show(onboardingStep, isFirstRun = !prefs.isOnboardingCompleted())
+        } else if (savedInstanceState == null && !prefs.isOnboardingCompleted()) {
+            isOnboardingOpen = true
+            onboardingStep = 0
+            onboardingController.show(0, isFirstRun = true)
         }
     }
 
@@ -211,10 +210,16 @@ class MainActivity : Activity(), TrackingState.Listener {
         outState.putLong(STATE_TRIP_ANCHOR_DAY, selectedTripEpochDay)
         outState.putInt(STATE_TRIP_HISTORY_SCOPE, tripHistoryScope)
         outState.putBoolean(STATE_PERMS_EXPANDED, permissionsExpanded)
+        val obOpen = ::onboardingController.isInitialized && onboardingController.isShowing()
+        outState.putBoolean(STATE_ONBOARDING_OPEN, obOpen)
+        outState.putInt(STATE_ONBOARDING_STEP, if (obOpen) onboardingController.currentStepIndex() else 0)
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (::onboardingController.isInitialized && onboardingController.handleBackPressed()) {
+            return
+        }
         if (isSettingsOpen) {
             closeSettings()
         } else {
@@ -241,11 +246,15 @@ class MainActivity : Activity(), TrackingState.Listener {
         MaintenanceAlarmScheduler.syncSchedule(this)
         CarConnectionHandler.startIfCarAlreadyConnected(this)
         refreshAllUi()
+        if (::onboardingController.isInitialized && onboardingController.isShowing()) {
+            onboardingController.refreshLiveStatus()
+        }
 
-        if (!autoUpdateCheckStarted) {
+        if (!autoUpdateCheckStarted && !(::onboardingController.isInitialized && onboardingController.isShowing())) {
             autoUpdateCheckStarted = true
             AppUpdater.checkForUpdateAsync(this, force = false) { result ->
                 if (isFinishing || isDestroyed) return@checkForUpdateAsync
+                if (::onboardingController.isInitialized && onboardingController.isShowing()) return@checkForUpdateAsync
                 if (result is UpdateCheckResult.UpdateAvailable) {
                     AppDialogs.showUpdateAvailableDialog(
                         activity = this,
@@ -297,6 +306,9 @@ class MainActivity : Activity(), TrackingState.Listener {
                 "Επιλέξτε «Ρυθμίσεις Android» → Άδειες → Τοποθεσία → «Να επιτρέπεται πάντα»."
             }
             refreshAllUi()
+            if (::onboardingController.isInitialized && onboardingController.isShowing()) {
+                onboardingController.refreshLiveStatus()
+            }
             return
         }
         if (requestCode != REQ_PERMISSIONS) return
@@ -323,6 +335,9 @@ class MainActivity : Activity(), TrackingState.Listener {
             MaintenanceAlarmScheduler.syncSchedule(this)
         }
         refreshAllUi()
+        if (::onboardingController.isInitialized && onboardingController.isShowing()) {
+            onboardingController.refreshLiveStatus()
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -535,6 +550,9 @@ class MainActivity : Activity(), TrackingState.Listener {
             settingsHost.setPadding(sidePad + leftInset, topPad, sidePad + rightInset, UiTheme.dp(this, 28) + bottomInset)
             bottomBar.setPadding(barSidePad + leftInset, UiTheme.dp(this, 4), barSidePad + rightInset, UiTheme.dp(this, 6) + bottomInset)
             navCarView.setHorizontalPadding(barSidePad + leftInset, barSidePad + rightInset)
+            if (::onboardingController.isInitialized) {
+                onboardingController.applyInsets(topInset, bottomInset, leftInset, rightInset)
+            }
             (snackbarHost.layoutParams as FrameLayout.LayoutParams).apply {
                 marginStart = sidePad + leftInset
                 marginEnd = sidePad + rightInset
@@ -544,6 +562,57 @@ class MainActivity : Activity(), TrackingState.Listener {
             insets
         }
 
+        onboardingController = OnboardingController(
+            activity = this,
+            p = palette,
+            prefs = prefs,
+            callbacks = object : OnboardingController.HostCallbacks {
+                override fun requestRuntimePermissions(permissions: Array<String>) {
+                    val filtered = permissions.filterNot { it == Manifest.permission.ACCESS_BACKGROUND_LOCATION }
+                    if (filtered.isEmpty()) return
+                    val arr = filtered.toTypedArray()
+                    onboardingController.recordPermissionRequested(arr)
+                    requestPermissions(arr, REQ_PERMISSIONS)
+                }
+
+                override fun requestBackgroundLocation() {
+                    if (!PermissionHelper.hasFineLocation(this@MainActivity)) {
+                        requestRuntimePermissions(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                        return
+                    }
+                    if (PermissionHelper.hasBackgroundLocation(this@MainActivity)) {
+                        onboardingController.refreshLiveStatus()
+                        return
+                    }
+                    val bgArr = arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                    onboardingController.recordPermissionRequested(bgArr)
+                    try {
+                        requestPermissions(bgArr, REQ_BG_LOCATION)
+                    } catch (_: Throwable) {
+                        openAppSettings()
+                    }
+                }
+
+                override fun requestIgnoreBatteryOptimization() = requestIgnoreBatteryOptimizations()
+                override fun openAppSettings() = this@MainActivity.openAppSettings()
+                override fun pickBluetoothDevice(anchor: View) = onPickBluetoothClicked(anchor)
+                override fun associateCompanionDevice() = onAssociateCompanionClicked()
+                override fun onFinished(completed: Boolean) {
+                    isOnboardingOpen = false
+                    onboardingStep = 0
+                    refreshAllUi()
+                    if (completed) {
+                        AppSnackbar.show(this@MainActivity, palette, "Όλα έτοιμα! Καλές διαδρομές!")
+                    }
+                }
+            }
+        )
+
         outer.addView(mainHeader)
         outer.addView(settingsHeader)
         outer.addView(headerHairline)
@@ -552,6 +621,7 @@ class MainActivity : Activity(), TrackingState.Listener {
         outer.addView(navCarView)
         outer.addView(bottomBar)
         rootFrame.addView(outer)
+        rootFrame.addView(onboardingController.rootView)
         rootFrame.addView(snackbarHost)
         return rootFrame
     }
@@ -1910,6 +1980,12 @@ class MainActivity : Activity(), TrackingState.Listener {
                 UiTheme.createListRowAnchored(this, palette, "Οδηγός νέου οχήματος", "Αλλαγή μάρκας, μοντέλου & προγράμματος") { v ->
                     AppDialogs.showVehicleSetupWizard(this, palette, prefs, isFirstRun = false, anchor = v) { refreshAllUi() }
                 },
+                UiTheme.createListRow(this, palette, "Οδηγός αρχικής ρύθμισης", "Επεξήγηση εφαρμογής, άδειες & βασικές ρυθμίσεις") {
+                    closeSettings()
+                    isOnboardingOpen = true
+                    onboardingStep = 0
+                    onboardingController.show(0, isFirstRun = false)
+                },
                 UiTheme.createListRowAnchored(this, palette, "Όριο ειδοποίησης σέρβις", trailingText = MaintenanceEvaluator.formatKmWhole(prefs.getGlobalLeadKm())) { v ->
                     AppDialogs.showGlobalLeadDialog(this, palette, prefs, anchor = v) { refreshAllUi() }
                 },
@@ -2377,9 +2453,15 @@ class MainActivity : Activity(), TrackingState.Listener {
         }
     }
 
-    private fun onPickBluetoothClicked() {
+    private fun onPickBluetoothClicked(anchor: View? = null) {
         if (!PermissionHelper.hasBluetoothConnect(this)) {
             lastPermissionNotice = "Χρειάζεται άδεια «Κοντινές συσκευές (Bluetooth)»."
+            if (::onboardingController.isInitialized && onboardingController.isShowing()) {
+                val btPerm = arrayOf(Manifest.permission.BLUETOOTH_CONNECT)
+                onboardingController.recordPermissionRequested(btPerm)
+                requestPermissions(btPerm, REQ_PERMISSIONS)
+                return
+            }
             permissionsExpanded = true
             if (isSettingsOpen) renderSettingsScreen() else openSettings(expandPermissions = true)
             requestMissingRuntimePermissions()
@@ -2413,18 +2495,24 @@ class MainActivity : Activity(), TrackingState.Listener {
             p = palette,
             initialDevices = initialList,
             hasSelectedDevice = selectedAddress != null,
-            anchor = settingsTrackingGroup,
+            anchor = anchor ?: settingsTrackingGroup,
             onSelectDevice = { address, name ->
                 prefs.setCarBtDevice(address, name)
                 if (PermissionHelper.hasFineLocation(this)) prefs.setTrackingEnabled(true)
                 CompanionHelper.syncObservation(this)
                 CarConnectionHandler.startIfCarAlreadyConnected(this)
                 refreshAllUi()
+                if (::onboardingController.isInitialized && onboardingController.isShowing()) {
+                    onboardingController.refreshLiveStatus()
+                }
             },
             onClearSelection = {
                 prefs.setCarBtDevice(null, null)
                 CompanionHelper.syncObservation(this)
                 refreshAllUi()
+                if (::onboardingController.isInitialized && onboardingController.isShowing()) {
+                    onboardingController.refreshLiveStatus()
+                }
             },
             onOpenBtSettings = { openBluetoothSettings() }
         )
@@ -2498,6 +2586,9 @@ class MainActivity : Activity(), TrackingState.Listener {
         MaintenanceAlarmScheduler.syncSchedule(this)
         CarConnectionHandler.startIfCarAlreadyConnected(this)
         refreshAllUi()
+        if (::onboardingController.isInitialized && onboardingController.isShowing()) {
+            onboardingController.refreshLiveStatus()
+        }
         Toast.makeText(this, "Συνδέθηκε το $name!", Toast.LENGTH_LONG).show()
     }
 
@@ -2611,6 +2702,8 @@ class MainActivity : Activity(), TrackingState.Listener {
         private const val STATE_TRIP_ANCHOR_DAY = "state_trip_anchor_day"
         private const val STATE_TRIP_HISTORY_SCOPE = "state_trip_history_scope"
         private const val STATE_PERMS_EXPANDED = "state_perms_expanded"
+        private const val STATE_ONBOARDING_OPEN = "state_onboarding_open"
+        private const val STATE_ONBOARDING_STEP = "state_onboarding_step"
         private const val REQ_PERMISSIONS = 101
         private const val REQ_COMPANION = 102
         private const val REQ_EXPORT_BACKUP = 103

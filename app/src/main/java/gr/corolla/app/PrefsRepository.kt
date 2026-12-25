@@ -641,6 +641,18 @@ class PrefsRepository(context: Context) {
         }
     }
 
+    fun isOnboardingCompleted(): Boolean {
+        synchronized(LOCK) {
+            return prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false) || isVehicleConfigured()
+        }
+    }
+
+    fun setOnboardingCompleted(completed: Boolean) {
+        synchronized(LOCK) {
+            prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, completed).apply()
+        }
+    }
+
     fun applyVehicleSetup(
         profile: VehicleProfile,
         applyRecommendedSchedule: Boolean,
@@ -844,6 +856,7 @@ class PrefsRepository(context: Context) {
         private const val KEY_LPG_TANK_JSON = "lpg_tank_json"
         private const val KEY_VEHICLE_PROFILE_JSON = "vehicle_profile_json"
         private const val KEY_VEHICLE_CONFIGURED = "vehicle_configured"
+        private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
         private const val KEY_APPEARANCE_JSON = "appearance_json"
         private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
         private const val KEY_SKIPPED_UPDATE_TAG = "skipped_update_tag"
