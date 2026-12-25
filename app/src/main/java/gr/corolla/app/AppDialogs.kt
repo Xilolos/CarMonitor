@@ -1,7 +1,6 @@
 package gr.corolla.app
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.DatePickerDialog
 import android.content.Intent
 import android.content.res.Configuration
@@ -14,258 +13,159 @@ import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
-import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.NumberPicker
 import android.widget.ProgressBar
-import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
-import android.widget.Toast
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 object AppDialogs {
+
+    private val OIL_GRADE_CHIPS = listOf("5W-30", "5W-40", "0W-20", "0W-30", "10W-40", "5W-20")
+
+    fun showConfirmSheet(
+        activity: Activity,
+        p: ThemePalette,
+        title: String,
+        message: String,
+        confirmLabel: String,
+        cancelLabel: String = "Ακύρωση",
+        danger: Boolean = false,
+        anchor: View? = null,
+        onConfirm: () -> Unit
+    ) {
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = title,
+            mode = SheetMode.CONTAINER_EXPAND,
+            anchor = anchor,
+            contentBuilder = { body, _ ->
+                body.addView(TextView(activity).apply {
+                    text = message
+                    setTextColor(p.textSecondary)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    setLineSpacing(UiTheme.dp(activity, 3).toFloat(), 1f)
+                })
+            },
+            footerBuilder = { footer, handle ->
+                footer.addView(UiTheme.createButton(activity, p, cancelLabel).apply {
+                    layoutParams = footerBtnLp(activity, marginEndDp = 8)
+                    setOnClickListener { handle.dismiss() }
+                })
+                footer.addView(UiTheme.createButton(activity, p, confirmLabel, primary = !danger, danger = danger).apply {
+                    layoutParams = footerBtnLp(activity)
+                    setOnClickListener {
+                        AppMotion.confirmHaptic(this)
+                        handle.dismiss()
+                        onConfirm()
+                    }
+                })
+            }
+        )
+    }
 
     fun showEditOdometerDialog(
         activity: Activity,
         p: ThemePalette,
         prefs: PrefsRepository,
+        anchor: View? = null,
         onChanged: () -> Unit
     ) {
         val current = prefs.getOdometerKm()
         val initialKm = if (prefs.isOdometerInitialized() || current >= 0.5) current else 0.0
-        val digits = MaintenanceEvaluator.splitOdometerDigits(initialKm)
+        lateinit var drum: TactileControls.OdometerDrumController
 
-        val container = dialogVerticalContainer(activity)
-
-        val wheelHousing = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            background = UiTheme.roundedRect(activity, p.odoPanelBg, 14, p.odoPanelBorder, 2)
-            val pad = UiTheme.dp(activity, 12)
-            setPadding(pad, pad, pad, pad)
-        }
-
-        val microHeader = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        microHeader.addView(View(activity).apply {
-            background = UiTheme.roundedRect(activity, p.accent, 2)
-            layoutParams = LinearLayout.LayoutParams(
-                UiTheme.dp(activity, 18),
-                UiTheme.dp(activity, 3)
-            ).apply {
-                marginEnd = UiTheme.dp(activity, 8)
-            }
-        })
-        microHeader.addView(TextView(activity).apply {
-            text = "ODO • ΜΗΧΑΝΙΚΟ ΟΔΟΜΕΤΡΟ"
-            setTextColor(p.odoPanelSubtext)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            typeface = Typeface.DEFAULT_BOLD
-            letterSpacing = 0.14f
-        })
-
-        val livePreview = TextView(activity).apply {
-            setTextColor(p.odoPanelText)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            setPadding(0, UiTheme.dp(activity, 6), 0, UiTheme.dp(activity, 8))
-        }
-
-        val wheelsRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-        val pickers = ArrayList<NumberPicker>(6)
-        fun updateLivePreview() {
-            val combined = MaintenanceEvaluator.combineOdometerDigits(IntArray(6) { pickers[it].value })
-            livePreview.text = MaintenanceEvaluator.formatKmWhole(combined)
-        }
-
-        val textSizePx = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_SP,
-            20f,
-            activity.resources.displayMetrics
-        )
-        val dividerHeightPx = UiTheme.dp(activity, 1)
-        val wheelHeightPx = UiTheme.dp(activity, 132)
-
-        for (i in 0 until 6) {
-            if (i == 3) {
-                wheelsRow.addView(TextView(activity).apply {
-                    text = "."
-                    setTextColor(p.odoPanelSubtext)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-                    typeface = Typeface.DEFAULT_BOLD
-                    gravity = Gravity.CENTER
-                    setPadding(UiTheme.dp(activity, 1), 0, UiTheme.dp(activity, 1), 0)
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.MATCH_PARENT
-                    )
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = "Χιλιόμετρα καντράν",
+            subtitle = "Κυλήστε τους τροχούς ή πατήστε ⌨ για πληκτρολόγηση",
+            mode = SheetMode.CONTAINER_EXPAND,
+            anchor = anchor,
+            contentBuilder = { body, _ ->
+                drum = TactileControls.createOdometerDrumPicker(
+                    context = activity,
+                    p = p,
+                    initialKm = initialKm
+                )
+                body.addView(drum.view)
+            },
+            footerBuilder = { footer, handle ->
+                footer.addView(UiTheme.createButton(activity, p, "Ακύρωση").apply {
+                    layoutParams = footerBtnLp(activity, marginEndDp = 8)
+                    setOnClickListener { handle.dismiss() }
+                })
+                footer.addView(UiTheme.createButton(activity, p, "Αποθήκευση", primary = true).apply {
+                    layoutParams = footerBtnLp(activity)
+                    setOnClickListener {
+                        val value = drum.getKm()
+                        prefs.setOdometerKm(value)
+                        AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
+                        AppMotion.confirmHaptic(this)
+                        handle.dismiss()
+                        onChanged()
+                    }
                 })
             }
-
-            val drum = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                background = UiTheme.roundedRect(activity, 0xFF141923.toInt(), 8, 0xFF2B3444.toInt(), 1)
-                layoutParams = LinearLayout.LayoutParams(
-                    0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    1f
-                ).apply {
-                    val m = UiTheme.dp(activity, 2)
-                    marginStart = m
-                    marginEnd = m
-                }
-            }
-
-            val picker = NumberPicker(activity).apply {
-                minValue = 0
-                maxValue = 9
-                value = digits[i]
-                wrapSelectorWheel = true
-                descendantFocusability = NumberPicker.FOCUS_BLOCK_DESCENDANTS
-                try {
-                    textColor = 0xFFF7FAFC.toInt()
-                    textSize = textSizePx
-                    selectionDividerHeight = dividerHeightPx
-                } catch (_: Throwable) {
-                }
-                for (c in 0 until childCount) {
-                    val child = getChildAt(c)
-                    if (child is EditText) {
-                        child.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                        child.setTextColor(0xFFF7FAFC.toInt())
-                        child.isFocusable = false
-                        child.isCursorVisible = false
-                    }
-                }
-                setOnValueChangedListener { _, _, _ -> updateLivePreview() }
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    wheelHeightPx
-                )
-            }
-            pickers.add(picker)
-            drum.addView(picker)
-            wheelsRow.addView(drum)
-        }
-        updateLivePreview()
-
-        wheelHousing.addView(microHeader)
-        wheelHousing.addView(livePreview)
-        wheelHousing.addView(wheelsRow)
-
-        val manualContainer = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-        }
-        val manualInput = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "π.χ. 148000"
-            if (initialKm >= 0.5) {
-                setText(initialKm.roundToLong().toString())
-            }
-        }
-        manualContainer.addView(fieldLabel(activity, p, "Πληκτρολογήστε τα χιλιόμετρα καντράν:"))
-        manualContainer.addView(manualInput)
-
-        var manualMode = false
-        val toggleModeBtn = UiTheme.createButton(activity, p, "Απλή πληκτρολόγηση").apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = UiTheme.dp(activity, 10)
-            }
-            setOnClickListener {
-                manualMode = !manualMode
-                if (manualMode) {
-                    val wheelKm = MaintenanceEvaluator.combineOdometerDigits(IntArray(6) { pickers[it].value })
-                    manualInput.setText(wheelKm.toString())
-                    manualInput.setSelection(manualInput.text.length)
-                    wheelHousing.visibility = View.GONE
-                    manualContainer.visibility = View.VISIBLE
-                    text = "Περιστροφικοί τροχοί"
-                } else {
-                    parseWholeKm(manualInput.text?.toString())?.let { km ->
-                        val d = MaintenanceEvaluator.splitOdometerDigits(km)
-                        for (idx in 0 until 6) {
-                            pickers[idx].value = d[idx]
-                        }
-                        updateLivePreview()
-                    }
-                    manualContainer.visibility = View.GONE
-                    wheelHousing.visibility = View.VISIBLE
-                    text = "Απλή πληκτρολόγηση"
-                }
-            }
-        }
-
-        container.addView(wheelHousing)
-        container.addView(manualContainer)
-        container.addView(toggleModeBtn)
-
-        val scroll = ScrollView(activity).apply { addView(container) }
-        val dialog = UiTheme.dialogBuilder(activity, p)
-            .setTitle("Χιλιόμετρα καντράν")
-            .setView(scroll)
-            .setPositiveButton("Αποθήκευση", null)
-            .setNegativeButton("Ακύρωση", null)
-            .create()
-        dialog.show()
-
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val value: Double = if (manualMode) {
-                parseWholeKm(manualInput.text?.toString()) ?: run {
-                    Toast.makeText(activity, "Εισάγετε έγκυρο ακέραιο αριθμό χιλιομέτρων.", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-            } else {
-                MaintenanceEvaluator.combineOdometerDigits(IntArray(6) { pickers[it].value }).toDouble()
-            }
-            prefs.setOdometerKm(value)
-            MaintenanceChecker.checkAndNotify(activity)
-            onChanged()
-            dialog.dismiss()
-        }
+        )
     }
 
     fun showGlobalLeadDialog(
         activity: Activity,
         p: ThemePalette,
         prefs: PrefsRepository,
+        anchor: View? = null,
         onChanged: () -> Unit
     ) {
-        val input = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            setText(prefs.getGlobalLeadKm().toString())
-        }
-        UiTheme.dialogBuilder(activity, p)
-            .setTitle("Χιλιόμετρα προειδοποίησης")
-            .setMessage("Πόσα χιλιόμετρα πριν τη λήξη να ειδοποιεί προεπιλεγμένα η εφαρμογή;")
-            .setView(paddedContainer(activity, input))
-            .setPositiveButton("Αποθήκευση") { _, _ ->
-                val v = input.text?.toString()?.trim()?.toIntOrNull()
-                if (v == null || v <= 0) {
-                    Toast.makeText(activity, "Βάλτε θετικό αριθμό (π.χ. 1000).", Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-                prefs.setGlobalLeadKm(v)
-                MaintenanceChecker.checkAndNotify(activity)
-                onChanged()
+        lateinit var ruler: TactileControls.RulerFieldController
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = "Προειδοποίηση σέρβις",
+            subtitle = "Πόσα km πριν τη λήξη να ειδοποιεί προεπιλεγμένα",
+            mode = SheetMode.CONTAINER_EXPAND,
+            anchor = anchor,
+            contentBuilder = { body, _ ->
+                ruler = TactileControls.createRulerField(
+                    context = activity,
+                    p = p,
+                    label = "Όριο προειδοποίησης",
+                    min = 250,
+                    max = 5000,
+                    step = 250,
+                    majorEvery = 4,
+                    initial = prefs.getGlobalLeadKm().coerceIn(250, 5000),
+                    formatReadout = { MaintenanceEvaluator.formatKmWhole(it) },
+                    formatTick = { TactileControls.formatCompactKm(it) },
+                    presets = listOf(500, 1000, 1500, 2000, 3000)
+                )
+                body.addView(ruler.view)
+            },
+            footerBuilder = { footer, handle ->
+                footer.addView(UiTheme.createButton(activity, p, "Ακύρωση").apply {
+                    layoutParams = footerBtnLp(activity, marginEndDp = 8)
+                    setOnClickListener { handle.dismiss() }
+                })
+                footer.addView(UiTheme.createButton(activity, p, "Αποθήκευση", primary = true).apply {
+                    layoutParams = footerBtnLp(activity)
+                    setOnClickListener {
+                        val v = ruler.getValue().coerceAtLeast(1)
+                        prefs.setGlobalLeadKm(v)
+                        AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
+                        AppMotion.confirmHaptic(this)
+                        handle.dismiss()
+                        onChanged()
+                    }
+                })
             }
-            .setNegativeButton("Ακύρωση", null)
-            .show()
+        )
     }
 
     fun showMarkDoneDialog(
@@ -273,61 +173,98 @@ object AppDialogs {
         p: ThemePalette,
         prefs: PrefsRepository,
         item: MaintenanceItem,
+        anchor: View? = null,
         onChanged: () -> Unit
     ) {
         val odo = prefs.getOdometerKm().roundToLong().toDouble()
         val today = LocalDate.now().toEpochDay()
+        val recentWorkshops = recentWorkshopsFromLog(prefs)
 
-        val container = dialogVerticalContainer(activity)
-        val summary = TextView(activity).apply {
-            text = "Καταχώρηση στα ${MaintenanceEvaluator.formatKmWhole(odo)} • ${MaintenanceEvaluator.formatDate(today)}"
-            setTextColor(p.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setPadding(0, 0, 0, UiTheme.dp(activity, 8))
-        }
-        val costInput = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            hint = "Κόστος σε € (προαιρετικό, π.χ. 65)"
-        }
-        val workshopInput = EditText(activity).apply {
-            hint = "Συνεργείο (προαιρετικό)"
-        }
-        val noteInput = EditText(activity).apply {
-            hint = "Σημειώσεις (προαιρετικό, π.χ. 5W-30)"
-        }
+        lateinit var costRuler: TactileControls.RulerFieldController
+        val workshopInput = TactileControls.createStyledInput(activity, p, "Συνεργείο (προαιρετικό)")
+        val noteInput = TactileControls.createStyledInput(activity, p, "Σημείωση (προαιρετικό, π.χ. 5W-30)")
 
-        container.addView(summary)
-        container.addView(fieldLabel(activity, p, "Κόστος (€)"))
-        container.addView(costInput)
-        container.addView(fieldLabel(activity, p, "Συνεργείο"))
-        container.addView(workshopInput)
-        container.addView(fieldLabel(activity, p, "Σημειώσεις για το βιβλίο σέρβις"))
-        container.addView(noteInput)
-
-        val scroll = ScrollView(activity).apply { addView(container) }
-
-        UiTheme.dialogBuilder(activity, p)
-            .setTitle("Έγινε: ${item.name}")
-            .setView(scroll)
-            .setPositiveButton("Ναι, έγινε") { _, _ ->
-                prefs.markItemDone(item.id, odo, today)
-                val cost = parseOptionalDecimal(costInput.text?.toString())
-                prefs.upsertServiceLog(
-                    ServiceLogEntry(
-                        id = UUID.randomUUID().toString(),
-                        epochDay = today,
-                        odometerKm = odo,
-                        title = item.name,
-                        costEur = cost,
-                        workshop = workshopInput.text?.toString()?.trim().orEmpty(),
-                        note = noteInput.text?.toString()?.trim().orEmpty()
-                    )
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = "Έγινε: ${item.name}",
+            subtitle = "${MaintenanceEvaluator.formatKmWhole(odo)} • ${MaintenanceEvaluator.formatDate(today)}",
+            mode = SheetMode.BOTTOM_SHEET,
+            anchor = anchor,
+            contentBuilder = { body, _ ->
+                costRuler = TactileControls.createRulerField(
+                    context = activity,
+                    p = p,
+                    label = "Κόστος (€) — προαιρετικό",
+                    min = 0,
+                    max = 2000,
+                    step = 5,
+                    majorEvery = 10,
+                    initial = 0,
+                    formatReadout = { if (it == 0) "Χωρίς κόστος" else "$it €" },
+                    formatTick = { "${it}€" },
+                    presets = listOf(0, 40, 60, 80, 120, 200, 350),
+                    presetFormatter = { if (it == 0) "0 €" else "$it €" },
+                    allowDecimalExact = true
                 )
-                MaintenanceChecker.checkAndNotify(activity, today)
-                onChanged()
+                body.addView(costRuler.view)
+
+                body.addView(fieldLabel(activity, p, "Συνεργείο (προαιρετικό)"))
+                if (recentWorkshops.isNotEmpty()) {
+                    body.addView(TactileControls.createChipStrip(activity, p, recentWorkshops) { idx ->
+                        workshopInput.setText(recentWorkshops[idx])
+                    }.apply {
+                        layoutParams = bottomMarginLp(activity, 8)
+                    })
+                }
+                body.addView(workshopInput)
+
+                body.addView(fieldLabel(activity, p, "Σημείωση για το βιβλίο σέρβις"))
+                if (item.id == "engine_oil" || item.name.lowercase(Locale.ROOT).contains("λάδ")) {
+                    body.addView(TactileControls.createChipStrip(activity, p, OIL_GRADE_CHIPS) { idx ->
+                        noteInput.setText(OIL_GRADE_CHIPS[idx])
+                    }.apply {
+                        layoutParams = bottomMarginLp(activity, 8)
+                    })
+                }
+                body.addView(noteInput)
+            },
+            footerBuilder = { footer, handle ->
+                footer.addView(UiTheme.createButton(activity, p, "Ακύρωση").apply {
+                    layoutParams = footerBtnLp(activity, marginEndDp = 8)
+                    setOnClickListener { handle.dismiss() }
+                })
+                footer.addView(UiTheme.createButton(activity, p, "Ναι, έγινε", primary = true).apply {
+                    layoutParams = footerBtnLp(activity)
+                    setOnClickListener {
+                        val prevItem = item
+                        prefs.markItemDone(item.id, odo, today)
+                        val cost = costRuler.getOptionalExactDouble()?.takeIf { it > 0.0 }
+                        val logId = UUID.randomUUID().toString()
+                        prefs.upsertServiceLog(
+                            ServiceLogEntry(
+                                id = logId,
+                                epochDay = today,
+                                odometerKm = odo,
+                                title = item.name,
+                                costEur = cost,
+                                workshop = workshopInput.text?.toString()?.trim().orEmpty(),
+                                note = noteInput.text?.toString()?.trim().orEmpty()
+                            )
+                        )
+                        AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext, today) }
+                        AppMotion.confirmHaptic(this)
+                        handle.dismiss()
+                        onChanged()
+                        AppSnackbar.show(activity, p, "Καταχωρήθηκε: ${item.name}", "Αναίρεση") {
+                            prefs.upsertItem(prevItem)
+                            prefs.deleteServiceLog(logId)
+                            onChanged()
+                        }
+                    }
+                })
             }
-            .setNegativeButton("Ακύρωση", null)
-            .show()
+        )
     }
 
     fun showItemEditorDialog(
@@ -335,504 +272,738 @@ object AppDialogs {
         p: ThemePalette,
         prefs: PrefsRepository,
         existing: MaintenanceItem?,
+        anchor: View? = null,
         onChanged: () -> Unit
     ) {
-        val container = dialogVerticalContainer(activity)
-        val nameInput = EditText(activity).apply {
-            hint = "Όνομα εργασίας (π.χ. Λάδια κινητήρα)"
-            setText(existing?.name ?: "")
-        }
-        val intervalKmInput = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "Διάστημα km (προαιρετικό, π.χ. 15000)"
-            setText(existing?.intervalKm?.toString() ?: "")
-        }
-        val intervalMonthsInput = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "Διάστημα σε μήνες (προαιρετικό, π.χ. 12)"
-            setText(existing?.intervalMonths?.toString() ?: "")
-        }
-
-        val lastKmRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val lastKmInput = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "Τελευταία αλλαγή (km)"
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            setText(existing?.lastDoneKm?.roundToLong()?.toString() ?: "")
-        }
-        val fillCurrentKmBtn = UiTheme.createButton(activity, p, "Τρέχοντα").apply {
-            setOnClickListener {
-                lastKmInput.setText(prefs.getOdometerKm().roundToLong().toString())
-            }
-        }
-        lastKmRow.addView(lastKmInput)
-        lastKmRow.addView(fillCurrentKmBtn)
-
+        val nameInput = TactileControls.createStyledInput(
+            activity, p, "Όνομα εργασίας (π.χ. Λάδια κινητήρα)", existing?.name.orEmpty()
+        )
+        var useKm = existing == null || existing.intervalKm != null
+        var useMonths = existing == null || existing.intervalMonths != null
         var selectedEpochDay: Long? = existing?.lastDoneDateEpochDay
-        val dateRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, UiTheme.dp(activity, 6), 0, UiTheme.dp(activity, 6))
-        }
-        val dateBtn = UiTheme.createButton(
-            activity,
-            p,
-            selectedEpochDay?.let { "Ημ/νία: ${MaintenanceEvaluator.formatDate(it)}" } ?: "Επιλογή ημερομηνίας"
-        ).apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = UiTheme.dp(activity, 8)
-            }
-        }
-        val clearDateBtn = UiTheme.createButton(activity, p, "Καθαρισμός").apply {
-            setOnClickListener {
-                selectedEpochDay = null
-                dateBtn.text = "Επιλογή ημερομηνίας"
-            }
-        }
-        dateBtn.setOnClickListener {
-            pickDate(activity, selectedEpochDay) { picked ->
-                selectedEpochDay = picked
-                dateBtn.text = "Ημ/νία: ${MaintenanceEvaluator.formatDate(picked)}"
-            }
-        }
-        dateRow.addView(dateBtn)
-        dateRow.addView(clearDateBtn)
+        var lastKmSet = existing?.lastDoneKm != null
+        var useCustomLead = existing?.leadKmOverride != null
 
-        val leadOverrideInput = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "Ειδοποίηση km πριν (προεπιλογή: ${prefs.getGlobalLeadKm()})"
-            setText(existing?.leadKmOverride?.toString() ?: "")
-        }
+        lateinit var kmRuler: TactileControls.RulerFieldController
+        lateinit var monthsStepper: TactileControls.StepperController<Int>
+        lateinit var lastKmDrum: TactileControls.OdometerDrumController
+        lateinit var leadRuler: TactileControls.RulerFieldController
 
-        container.addView(fieldLabel(activity, p, "Όνομα εργασίας"))
-        container.addView(nameInput)
-        container.addView(fieldLabel(activity, p, "Διάστημα σε χιλιόμετρα (km)"))
-        container.addView(intervalKmInput)
-        container.addView(fieldLabel(activity, p, "Διάστημα σε μήνες"))
-        container.addView(intervalMonthsInput)
-        container.addView(fieldLabel(activity, p, "Χιλιόμετρα τελευταίας συντήρησης"))
-        container.addView(lastKmRow)
-        container.addView(fieldLabel(activity, p, "Ημερομηνία τελευταίας συντήρησης"))
-        container.addView(dateRow)
-        container.addView(fieldLabel(activity, p, "Ειδική προειδοποίηση σε km (προαιρετικό)"))
-        container.addView(leadOverrideInput)
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = if (existing == null) "Νέα συντήρηση" else "Επεξεργασία συντήρησης",
+            mode = SheetMode.BOTTOM_SHEET,
+            anchor = anchor,
+            contentBuilder = { body, _ ->
+                body.addView(fieldLabel(activity, p, "Όνομα εργασίας"))
+                body.addView(nameInput)
 
-        val scroll = ScrollView(activity).apply { addView(container) }
-        val builder = UiTheme.dialogBuilder(activity, p)
-            .setTitle(if (existing == null) "Νέα συντήρηση" else "Επεξεργασία συντήρησης")
-            .setView(scroll)
-            .setPositiveButton("Αποθήκευση", null)
-            .setNegativeButton("Ακύρωση", null)
+                // Interval km toggle + ruler
+                val kmBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                kmRuler = TactileControls.createRulerField(
+                    context = activity,
+                    p = p,
+                    label = "Κάθε πόσα km",
+                    min = 1000,
+                    max = 120000,
+                    step = 1000,
+                    majorEvery = 10,
+                    initial = (existing?.intervalKm ?: 15000).coerceIn(1000, 120000),
+                    formatReadout = { MaintenanceEvaluator.formatKmWhole(it) },
+                    formatTick = { TactileControls.formatCompactKm(it) },
+                    presets = listOf(10000, 15000, 20000, 30000, 60000, 90000)
+                )
+                kmBox.addView(kmRuler.view)
+                kmBox.visibility = if (useKm) View.VISIBLE else View.GONE
+                body.addView(makeSwitchRow(activity, p, "Διάστημα σε χιλιόμετρα (km)", useKm) { checked ->
+                    useKm = checked
+                    kmBox.visibility = if (checked) View.VISIBLE else View.GONE
+                })
+                body.addView(kmBox)
 
-        if (existing != null) {
-            builder.setNeutralButton("Διαγραφή") { _, _ ->
-                UiTheme.dialogBuilder(activity, p)
-                    .setTitle("Διαγραφή")
-                    .setMessage("Να διαγραφεί η εργασία «${existing.name}»;")
-                    .setPositiveButton("Διαγραφή") { _, _ ->
-                        prefs.deleteItem(existing.id)
+                // Interval months toggle + stepper
+                val monthsBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                monthsStepper = TactileControls.createIntStepper(
+                    context = activity,
+                    p = p,
+                    label = "Κάθε πόσους μήνες",
+                    min = 1,
+                    max = 120,
+                    step = 1,
+                    initial = (existing?.intervalMonths ?: 12).coerceIn(1, 120),
+                    formatValue = { m -> if (m == 1) "1 μήνα" else "$m μήνες" },
+                    presets = listOf(6, 12, 24, 36, 48, 120),
+                    presetFormatter = { m -> if (m == 120) "10 έτη" else "$m μ." }
+                )
+                monthsBox.addView(monthsStepper.view)
+                monthsBox.visibility = if (useMonths) View.VISIBLE else View.GONE
+                body.addView(makeSwitchRow(activity, p, "Διάστημα σε μήνες", useMonths) { checked ->
+                    useMonths = checked
+                    monthsBox.visibility = if (checked) View.VISIBLE else View.GONE
+                })
+                body.addView(monthsBox)
+
+                // Last done km expandable drum
+                val lastKmBox = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    visibility = if (lastKmSet) View.VISIBLE else View.GONE
+                }
+                lastKmDrum = TactileControls.createOdometerDrumPicker(
+                    context = activity,
+                    p = p,
+                    initialKm = existing?.lastDoneKm ?: prefs.getOdometerKm(),
+                    titleLabel = "ΧΙΛΙΟΜΕΤΡΑ ΤΕΛΕΥΤΑΙΑΣ ΦΟΡΑΣ",
+                    wheelHeightDp = 104
+                )
+                lastKmBox.addView(lastKmDrum.view)
+                lastKmBox.addView(UiTheme.createButton(activity, p, "Βάλε τρέχοντα km (${MaintenanceEvaluator.formatKmWhole(prefs.getOdometerKm())})").apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = UiTheme.dp(activity, 8) }
+                    setOnClickListener {
+                        lastKmDrum.setKm(prefs.getOdometerKm())
+                        AppMotion.tickHaptic(this)
+                    }
+                })
+                body.addView(makeSwitchRow(activity, p, "Έχει γίνει ήδη (χιλιόμετρα)", lastKmSet) { checked ->
+                    lastKmSet = checked
+                    lastKmBox.visibility = if (checked) View.VISIBLE else View.GONE
+                })
+                body.addView(lastKmBox)
+
+                // Last done date
+                body.addView(fieldLabel(activity, p, "Ημερομηνία τελευταίας συντήρησης"))
+                body.addView(datePickerRow(activity, p, selectedEpochDay) { picked -> selectedEpochDay = picked })
+
+                // Custom lead km
+                val leadBox = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    visibility = if (useCustomLead) View.VISIBLE else View.GONE
+                }
+                leadRuler = TactileControls.createRulerField(
+                    context = activity,
+                    p = p,
+                    label = "Προειδοποίηση km πριν",
+                    min = 250,
+                    max = 5000,
+                    step = 250,
+                    majorEvery = 4,
+                    initial = (existing?.leadKmOverride ?: prefs.getGlobalLeadKm()).coerceIn(250, 5000),
+                    formatReadout = { MaintenanceEvaluator.formatKmWhole(it) },
+                    formatTick = { TactileControls.formatCompactKm(it) },
+                    presets = listOf(500, 1000, 1500, 2000)
+                )
+                leadBox.addView(leadRuler.view)
+                body.addView(makeSwitchRow(activity, p, "Ειδικό όριο ειδοποίησης (km)", useCustomLead) { checked ->
+                    useCustomLead = checked
+                    leadBox.visibility = if (checked) View.VISIBLE else View.GONE
+                })
+                body.addView(leadBox)
+            },
+            footerBuilder = { footer, handle ->
+                footer.addView(UiTheme.createButton(activity, p, "Ακύρωση").apply {
+                    layoutParams = footerBtnLp(activity, marginEndDp = 8)
+                    setOnClickListener { handle.dismiss() }
+                })
+                footer.addView(UiTheme.createButton(activity, p, "Αποθήκευση", primary = true).apply {
+                    layoutParams = footerBtnLp(activity)
+                    setOnClickListener {
+                        val name = nameInput.text?.toString()?.trim().orEmpty()
+                        if (name.isEmpty()) {
+                            handle.showError("Συμπληρώστε το όνομα της εργασίας.")
+                            return@setOnClickListener
+                        }
+                        if (!useKm && !useMonths) {
+                            handle.showError("Ενεργοποιήστε τουλάχιστον km ή μήνες.")
+                            return@setOnClickListener
+                        }
+                        prefs.upsertItem(
+                            MaintenanceItem(
+                                id = existing?.id ?: UUID.randomUUID().toString(),
+                                name = name,
+                                intervalKm = if (useKm) kmRuler.getValue() else null,
+                                intervalMonths = if (useMonths) monthsStepper.getValue() else null,
+                                lastDoneKm = if (lastKmSet) lastKmDrum.getKm() else null,
+                                lastDoneDateEpochDay = selectedEpochDay,
+                                leadKmOverride = if (useCustomLead) leadRuler.getValue() else null,
+                                notifiedSoonCycleKey = null,
+                                notifiedOverdueCycleKey = null
+                            )
+                        )
+                        AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
+                        AppMotion.confirmHaptic(this)
+                        handle.dismiss()
                         onChanged()
                     }
-                    .setNegativeButton("Ακύρωση", null)
-                    .show()
+                })
             }
-        }
+        )
+    }
 
-        val dialog = builder.create()
-        dialog.show()
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val name = nameInput.text?.toString()?.trim().orEmpty()
-            if (name.isEmpty()) {
-                Toast.makeText(activity, "Συμπληρώστε το όνομα της εργασίας.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val intervalKm = parseOptionalPositiveInt(intervalKmInput.text?.toString())
-            if (intervalKm == INVALID_INT) {
-                Toast.makeText(activity, "Το διάστημα km πρέπει να είναι θετικός αριθμός.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val intervalMonths = parseOptionalPositiveInt(intervalMonthsInput.text?.toString())
-            if (intervalMonths == INVALID_INT) {
-                Toast.makeText(activity, "Οι μήνες πρέπει να είναι θετικός αριθμός.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            if (intervalKm == null && intervalMonths == null) {
-                Toast.makeText(activity, "Βάλτε τουλάχιστον ένα διάστημα (km ή μήνες).", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val lastKmRaw = lastKmInput.text?.toString()?.trim().orEmpty()
-            val lastKm = if (lastKmRaw.isEmpty()) null else {
-                parseWholeKm(lastKmRaw) ?: run {
-                    Toast.makeText(activity, "Μη έγκυρα χιλιόμετρα τελευταίας αλλαγής.", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-            }
-            val leadOverride = parseOptionalPositiveInt(leadOverrideInput.text?.toString())
-            if (leadOverride == INVALID_INT) {
-                Toast.makeText(activity, "Η προειδοποίηση km πρέπει να είναι θετικός αριθμός.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
+    fun showCustomCheckActionsSheet(
+        activity: Activity,
+        p: ThemePalette,
+        prefs: PrefsRepository,
+        eval: CustomCheckEvaluation,
+        anchor: View? = null,
+        onChanged: () -> Unit
+    ) {
+        val (statusColor, _) = UiTheme.statusColors(p, eval.status)
+        val odo = prefs.getOdometerKm().roundToLong().toDouble()
+        val today = LocalDate.now().toEpochDay()
 
-            prefs.upsertItem(
-                MaintenanceItem(
-                    id = existing?.id ?: UUID.randomUUID().toString(),
-                    name = name,
-                    intervalKm = intervalKm,
-                    intervalMonths = intervalMonths,
-                    lastDoneKm = lastKm,
-                    lastDoneDateEpochDay = selectedEpochDay,
-                    leadKmOverride = leadOverride,
-                    notifiedSoonCycleKey = null,
-                    notifiedOverdueCycleKey = null
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = eval.check.name,
+            mode = SheetMode.CONTAINER_EXPAND,
+            anchor = anchor,
+            contentBuilder = { body, handle ->
+                body.addView(statusBannerRow(activity, p, statusColor, "${MaintenanceEvaluator.formatStatusLabel(eval.status)} • ${MaintenanceEvaluator.formatCustomCheckRemaining(eval)}"))
+                val lines = ArrayList<String>()
+                lines.add(MaintenanceEvaluator.formatCustomCheckInterval(eval.check))
+                val lastParts = listOfNotNull(
+                    eval.check.lastCheckKm?.let { MaintenanceEvaluator.formatKmWhole(it) },
+                    eval.check.lastCheckEpochDay?.let { MaintenanceEvaluator.formatDate(it) }
                 )
-            )
-            MaintenanceChecker.checkAndNotify(activity)
-            onChanged()
-            dialog.dismiss()
-        }
+                if (lastParts.isNotEmpty()) lines.add("Τελευταίος έλεγχος: ${lastParts.joinToString(" • ")}")
+                if (eval.check.note.isNotBlank()) lines.add(eval.check.note)
+                body.addView(metaBlock(activity, p, lines.joinToString("\n")))
+
+                body.addView(actionButton(activity, p, "Έλεγχος OK (τώρα)", primary = true) {
+                    val prev = eval.check
+                    prefs.markCustomCheckDone(prev.id, odo, today)
+                    AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext, today) }
+                    AppMotion.confirmHaptic(it)
+                    handle.dismiss()
+                    onChanged()
+                    AppSnackbar.show(activity, p, "Καταχωρήθηκε έλεγχος: ${prev.name}", "Αναίρεση") {
+                        prefs.upsertCustomCheck(prev)
+                        onChanged()
+                    }
+                })
+                body.addView(actionButton(activity, p, "Επεξεργασία ελέγχου") {
+                    handle.dismiss()
+                    showCustomCheckEditorSheet(activity, p, prefs, eval.check, anchor, onChanged)
+                })
+                body.addView(actionButton(activity, p, "Διαγραφή", softDanger = true, bottomMarginDp = 0) {
+                    val prev = eval.check
+                    prefs.deleteCustomCheck(prev.id)
+                    AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext, today) }
+                    handle.dismiss()
+                    onChanged()
+                    AppSnackbar.show(activity, p, "Διαγράφηκε: ${prev.name}", "Αναίρεση") {
+                        prefs.upsertCustomCheck(prev)
+                        onChanged()
+                    }
+                })
+            }
+        )
+    }
+
+    fun showCustomCheckEditorSheet(
+        activity: Activity,
+        p: ThemePalette,
+        prefs: PrefsRepository,
+        existing: CustomCheckItem?,
+        anchor: View? = null,
+        onChanged: () -> Unit
+    ) {
+        val nameInput = TactileControls.createStyledInput(
+            activity, p, "π.χ. Πίεση ελαστικών", existing?.name.orEmpty()
+        )
+        val noteInput = TactileControls.createStyledInput(
+            activity, p, "π.χ. 2.2 bar εμπρός / 2.1 bar πίσω", existing?.note.orEmpty()
+        )
+        var useKm = existing?.intervalKm != null
+        var useDays = existing == null || existing.intervalDays != null
+
+        lateinit var kmRuler: TactileControls.RulerFieldController
+        lateinit var daysStepper: TactileControls.StepperController<Int>
+
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = if (existing == null) "Νέος έλεγχος" else "Επεξεργασία ελέγχου",
+            subtitle = "Προσθέστε όσους περιοδικούς ελέγχους θέλετε",
+            mode = SheetMode.BOTTOM_SHEET,
+            anchor = anchor,
+            contentBuilder = { body, _ ->
+                if (existing == null) {
+                    body.addView(fieldLabel(activity, p, "Έτοιμα πρότυπα (1 πάτημα)"))
+                    val presetNames = CustomCheckPresets.ALL.map { it.name }
+                    val kmBoxRef = arrayOfNulls<View>(1)
+                    val daysBoxRef = arrayOfNulls<View>(1)
+                    val kmSwRef = arrayOfNulls<Switch>(1)
+                    val daysSwRef = arrayOfNulls<Switch>(1)
+
+                    body.addView(TactileControls.createChipStrip(activity, p, presetNames) { idx ->
+                        val preset = CustomCheckPresets.ALL[idx]
+                        nameInput.setText(preset.name)
+                        nameInput.setSelection(preset.name.length)
+                        useKm = preset.intervalKm != null
+                        kmSwRef[0]?.isChecked = useKm
+                        kmBoxRef[0]?.visibility = if (useKm) View.VISIBLE else View.GONE
+                        preset.intervalKm?.let { kmRuler.setValue(it) }
+
+                        useDays = preset.intervalDays != null
+                        daysSwRef[0]?.isChecked = useDays
+                        daysBoxRef[0]?.visibility = if (useDays) View.VISIBLE else View.GONE
+                        preset.intervalDays?.let { daysStepper.setValue(it) }
+                    }.apply { layoutParams = bottomMarginLp(activity, 8) })
+
+                    body.addView(fieldLabel(activity, p, "Όνομα ελέγχου"))
+                    body.addView(nameInput)
+
+                    val kmBox = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        visibility = if (useKm) View.VISIBLE else View.GONE
+                    }
+                    kmRuler = TactileControls.createRulerField(
+                        context = activity, p = p, label = "Κάθε πόσα km",
+                        min = 250, max = 20000, step = 250, majorEvery = 8,
+                        initial = 2000,
+                        formatReadout = { MaintenanceEvaluator.formatKmWhole(it) },
+                        formatTick = { TactileControls.formatCompactKm(it) },
+                        presets = listOf(1000, 2000, 3000, 5000, 10000)
+                    )
+                    kmBox.addView(kmRuler.view)
+                    kmBoxRef[0] = kmBox
+                    val (kmRow, kmSw) = makeSwitchRowPair(activity, p, "Επανάληψη ανά χιλιόμετρα (km)", useKm) { checked ->
+                        useKm = checked
+                        kmBox.visibility = if (checked) View.VISIBLE else View.GONE
+                    }
+                    kmSwRef[0] = kmSw
+                    body.addView(kmRow)
+                    body.addView(kmBox)
+
+                    val daysBox = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        visibility = if (useDays) View.VISIBLE else View.GONE
+                    }
+                    daysStepper = TactileControls.createIntStepper(
+                        context = activity, p = p, label = "Κάθε πόσες ημέρες",
+                        min = 1, max = 365, step = 1,
+                        initial = 30,
+                        formatValue = { d -> if (d == 1) "1 ημέρα" else "$d ημέρες" },
+                        presets = listOf(7, 15, 30, 60, 90, 180),
+                        presetFormatter = { d -> "$d ημ." }
+                    )
+                    daysBox.addView(daysStepper.view)
+                    daysBoxRef[0] = daysBox
+                    val (daysRow, daysSw) = makeSwitchRowPair(activity, p, "Επανάληψη ανά ημέρες", useDays) { checked ->
+                        useDays = checked
+                        daysBox.visibility = if (checked) View.VISIBLE else View.GONE
+                    }
+                    daysSwRef[0] = daysSw
+                    body.addView(daysRow)
+                    body.addView(daysBox)
+                } else {
+                    body.addView(fieldLabel(activity, p, "Όνομα ελέγχου"))
+                    body.addView(nameInput)
+
+                    val kmBox = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        visibility = if (useKm) View.VISIBLE else View.GONE
+                    }
+                    kmRuler = TactileControls.createRulerField(
+                        context = activity, p = p, label = "Κάθε πόσα km",
+                        min = 250, max = 20000, step = 250, majorEvery = 8,
+                        initial = (existing.intervalKm ?: 2000).coerceIn(250, 20000),
+                        formatReadout = { MaintenanceEvaluator.formatKmWhole(it) },
+                        formatTick = { TactileControls.formatCompactKm(it) },
+                        presets = listOf(1000, 2000, 3000, 5000, 10000)
+                    )
+                    kmBox.addView(kmRuler.view)
+                    body.addView(makeSwitchRow(activity, p, "Επανάληψη ανά χιλιόμετρα (km)", useKm) { checked ->
+                        useKm = checked
+                        kmBox.visibility = if (checked) View.VISIBLE else View.GONE
+                    })
+                    body.addView(kmBox)
+
+                    val daysBox = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        visibility = if (useDays) View.VISIBLE else View.GONE
+                    }
+                    daysStepper = TactileControls.createIntStepper(
+                        context = activity, p = p, label = "Κάθε πόσες ημέρες",
+                        min = 1, max = 365, step = 1,
+                        initial = (existing.intervalDays ?: 30).coerceIn(1, 365),
+                        formatValue = { d -> if (d == 1) "1 ημέρα" else "$d ημέρες" },
+                        presets = listOf(7, 15, 30, 60, 90, 180),
+                        presetFormatter = { d -> "$d ημ." }
+                    )
+                    daysBox.addView(daysStepper.view)
+                    body.addView(makeSwitchRow(activity, p, "Επανάληψη ανά ημέρες", useDays) { checked ->
+                        useDays = checked
+                        daysBox.visibility = if (checked) View.VISIBLE else View.GONE
+                    })
+                    body.addView(daysBox)
+                }
+
+                body.addView(fieldLabel(activity, p, "Σημείωση (προαιρετικό)"))
+                body.addView(noteInput)
+            },
+            footerBuilder = { footer, handle ->
+                footer.addView(UiTheme.createButton(activity, p, "Ακύρωση").apply {
+                    layoutParams = footerBtnLp(activity, marginEndDp = 8)
+                    setOnClickListener { handle.dismiss() }
+                })
+                footer.addView(UiTheme.createButton(activity, p, "Αποθήκευση", primary = true).apply {
+                    layoutParams = footerBtnLp(activity)
+                    setOnClickListener {
+                        val name = nameInput.text?.toString()?.trim().orEmpty()
+                        if (name.isEmpty()) {
+                            handle.showError("Συμπληρώστε το όνομα του ελέγχου.")
+                            return@setOnClickListener
+                        }
+                        if (!useKm && !useDays) {
+                            handle.showError("Ενεργοποιήστε τουλάχιστον km ή ημέρες.")
+                            return@setOnClickListener
+                        }
+                        prefs.upsertCustomCheck(
+                            CustomCheckItem(
+                                id = existing?.id ?: UUID.randomUUID().toString(),
+                                name = name,
+                                intervalKm = if (useKm) kmRuler.getValue() else null,
+                                intervalDays = if (useDays) daysStepper.getValue() else null,
+                                lastCheckKm = existing?.lastCheckKm,
+                                lastCheckEpochDay = existing?.lastCheckEpochDay,
+                                note = noteInput.text?.toString()?.trim().orEmpty(),
+                                notifiedSoonCycleKey = null,
+                                notifiedOverdueCycleKey = null
+                            )
+                        )
+                        AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
+                        AppMotion.confirmHaptic(this)
+                        handle.dismiss()
+                        onChanged()
+                    }
+                })
+            }
+        )
     }
 
     fun showOilSettingsDialog(
         activity: Activity,
         p: ThemePalette,
         prefs: PrefsRepository,
+        anchor: View? = null,
         onChanged: () -> Unit
     ) {
         val curr = prefs.getOilCheckState()
-        val input = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            setText(curr.intervalKm.toString())
-        }
-        UiTheme.dialogBuilder(activity, p)
-            .setTitle("Διάστημα ελέγχου λαδιού")
-            .setMessage("Κάθε πόσα km θέλετε υπενθύμιση για έλεγχο στάθμης λαδιού;")
-            .setView(paddedContainer(activity, input))
-            .setPositiveButton("Αποθήκευση") { _, _ ->
-                val v = input.text?.toString()?.trim()?.toIntOrNull()
-                if (v == null || v < 200) {
-                    Toast.makeText(activity, "Βάλτε αριθμό τουλάχιστον 200 km (π.χ. 1500).", Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-                prefs.saveOilCheckState(curr.copy(intervalKm = v, notifiedCycleKey = null))
-                MaintenanceChecker.checkAndNotify(activity)
-                onChanged()
+        lateinit var ruler: TactileControls.RulerFieldController
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = "Διάστημα ελέγχου λαδιού",
+            subtitle = "Υπενθύμιση για έλεγχο δείκτη λαδιού",
+            mode = SheetMode.CONTAINER_EXPAND,
+            anchor = anchor,
+            contentBuilder = { body, _ ->
+                ruler = TactileControls.createRulerField(
+                    context = activity, p = p, label = "Κάθε πόσα km",
+                    min = 250, max = 5000, step = 250, majorEvery = 4,
+                    initial = curr.intervalKm.coerceIn(250, 5000),
+                    formatReadout = { MaintenanceEvaluator.formatKmWhole(it) },
+                    formatTick = { TactileControls.formatCompactKm(it) },
+                    presets = listOf(1000, 1500, 2000, 3000)
+                )
+                body.addView(ruler.view)
+            },
+            footerBuilder = { footer, handle ->
+                footer.addView(UiTheme.createButton(activity, p, "Ακύρωση").apply {
+                    layoutParams = footerBtnLp(activity, marginEndDp = 8)
+                    setOnClickListener { handle.dismiss() }
+                })
+                footer.addView(UiTheme.createButton(activity, p, "Αποθήκευση", primary = true).apply {
+                    layoutParams = footerBtnLp(activity)
+                    setOnClickListener {
+                        prefs.saveOilCheckState(curr.copy(intervalKm = ruler.getValue(), notifiedCycleKey = null))
+                        AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
+                        AppMotion.confirmHaptic(this)
+                        handle.dismiss()
+                        onChanged()
+                    }
+                })
             }
-            .setNegativeButton("Ακύρωση", null)
-            .show()
+        )
     }
 
     fun showOilTopUpDialog(
         activity: Activity,
         p: ThemePalette,
         prefs: PrefsRepository,
+        anchor: View? = null,
         onChanged: () -> Unit
     ) {
-        val container = dialogVerticalContainer(activity)
-        val litersInput = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            hint = "Λίτρα που προσθέσατε (π.χ. 0.5)"
-        }
-        val noteInput = EditText(activity).apply {
-            hint = "Σημείωση (προαιρετικό, π.χ. 5W-30)"
-        }
-        container.addView(fieldLabel(activity, p, "Ποσότητα λαδιού (λίτρα)"))
-        container.addView(litersInput)
-        container.addView(fieldLabel(activity, p, "Σημείωση"))
-        container.addView(noteInput)
+        lateinit var litersStepper: TactileControls.StepperController<Double>
+        val noteInput = TactileControls.createStyledInput(activity, p, "Σημείωση (προαιρετικό, π.χ. 5W-30)")
 
-        val dialog = UiTheme.dialogBuilder(activity, p)
-            .setTitle("Συμπλήρωμα λαδιού")
-            .setView(container)
-            .setPositiveButton("Καταχώρηση", null)
-            .setNegativeButton("Ακύρωση", null)
-            .create()
-        dialog.show()
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val liters = parseOptionalDecimal(litersInput.text?.toString())
-            if (liters == null || liters <= 0.0 || liters > 6.0) {
-                Toast.makeText(activity, "Βάλτε έγκυρα λίτρα (π.χ. 0,5).", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = "Συμπλήρωμα λαδιού",
+            mode = SheetMode.CONTAINER_EXPAND,
+            anchor = anchor,
+            contentBuilder = { body, _ ->
+                litersStepper = TactileControls.createDoubleStepper(
+                    context = activity, p = p, label = "Ποσότητα λαδιού",
+                    minTenths = 1, maxTenths = 50, stepTenths = 1,
+                    initial = 0.5,
+                    formatValue = { MaintenanceEvaluator.formatLiters(it) },
+                    presets = listOf(0.2, 0.5, 0.8, 1.0, 1.5),
+                    presetFormatter = { MaintenanceEvaluator.formatLiters(it) }
+                )
+                body.addView(litersStepper.view)
+
+                body.addView(fieldLabel(activity, p, "Τύπος λαδιού / σημείωση"))
+                body.addView(TactileControls.createChipStrip(activity, p, OIL_GRADE_CHIPS) { idx ->
+                    noteInput.setText(OIL_GRADE_CHIPS[idx])
+                }.apply { layoutParams = bottomMarginLp(activity, 8) })
+                body.addView(noteInput)
+            },
+            footerBuilder = { footer, handle ->
+                footer.addView(UiTheme.createButton(activity, p, "Ακύρωση").apply {
+                    layoutParams = footerBtnLp(activity, marginEndDp = 8)
+                    setOnClickListener { handle.dismiss() }
+                })
+                footer.addView(UiTheme.createButton(activity, p, "Καταχώρηση", primary = true).apply {
+                    layoutParams = footerBtnLp(activity)
+                    setOnClickListener {
+                        val prevState = prefs.getOilCheckState()
+                        val liters = litersStepper.getValue()
+                        val odo = prefs.getOdometerKm().roundToLong().toDouble()
+                        val today = LocalDate.now().toEpochDay()
+                        prefs.recordOilCheck(
+                            currentKm = odo,
+                            todayEpochDay = today,
+                            litersAdded = liters,
+                            note = noteInput.text?.toString()?.trim().orEmpty()
+                        )
+                        AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext, today) }
+                        AppMotion.confirmHaptic(this)
+                        handle.dismiss()
+                        onChanged()
+                        AppSnackbar.show(activity, p, "Προστέθηκαν ${MaintenanceEvaluator.formatLiters(liters)} λάδι", "Αναίρεση") {
+                            prefs.saveOilCheckState(prevState)
+                            onChanged()
+                        }
+                    }
+                })
             }
-            val odo = prefs.getOdometerKm().roundToLong().toDouble()
-            val today = LocalDate.now().toEpochDay()
-            prefs.recordOilCheck(
-                currentKm = odo,
-                todayEpochDay = today,
-                litersAdded = liters,
-                note = noteInput.text?.toString()?.trim().orEmpty()
-            )
-            MaintenanceChecker.checkAndNotify(activity, today)
-            onChanged()
-            dialog.dismiss()
-        }
+        )
     }
 
     fun showTiresSettingsDialog(
         activity: Activity,
         p: ThemePalette,
         prefs: PrefsRepository,
+        anchor: View? = null,
         onChanged: () -> Unit
     ) {
         val state = prefs.getTireBatteryState()
-        val container = dialogVerticalContainer(activity)
-
-        val notifyRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, UiTheme.dp(activity, 8))
-        }
-        notifyRow.addView(TextView(activity).apply {
-            text = "Ειδοποίηση για αλλαγή ελαστικών"
-            setTextColor(p.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        val notifySwitch = Switch(activity).apply {
-            isChecked = state.tireReplacementNotifyEnabled
-            UiTheme.styleSwitch(this, p)
-        }
-        notifyRow.addView(notifySwitch)
-
-        val tireKmRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val tireKmInput = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "Χιλιόμετρα τοποθέτησης"
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = UiTheme.dp(activity, 8)
-            }
-            setText(state.tireInstallKm?.roundToLong()?.toString() ?: "")
-        }
-        val fillTireKmBtn = UiTheme.createButton(activity, p, "Τρέχοντα").apply {
-            setOnClickListener { tireKmInput.setText(prefs.getOdometerKm().roundToLong().toString()) }
-        }
-        tireKmRow.addView(tireKmInput)
-        tireKmRow.addView(fillTireKmBtn)
-
+        var notifyEnabled = state.tireReplacementNotifyEnabled
         var tireDate: Long? = state.tireInstallEpochDay
-        val tireDateRow = datePickerRow(activity, p, tireDate) { picked -> tireDate = picked }
+        var installKmSet = state.tireInstallKm != null
+        var rotKmSet = state.tireLastRotationKm != null
+        val noteInput = TactileControls.createStyledInput(activity, p, "Μάρκα / διάσταση (προαιρετικό)", state.tireNote)
 
-        val rotKmRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val rotKmInput = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "Τελευταία εναλλαγή μπρος-πίσω (km)"
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = UiTheme.dp(activity, 8)
-            }
-            setText(state.tireLastRotationKm?.roundToLong()?.toString() ?: "")
-        }
-        val fillRotKmBtn = UiTheme.createButton(activity, p, "Τρέχοντα").apply {
-            setOnClickListener { rotKmInput.setText(prefs.getOdometerKm().roundToLong().toString()) }
-        }
-        rotKmRow.addView(rotKmInput)
-        rotKmRow.addView(fillRotKmBtn)
+        lateinit var installDrum: TactileControls.OdometerDrumController
+        lateinit var rotDrum: TactileControls.OdometerDrumController
+        lateinit var repIntervalRuler: TactileControls.RulerFieldController
+        lateinit var repWarnRuler: TactileControls.RulerFieldController
+        lateinit var maxYearsStepper: TactileControls.StepperController<Int>
 
-        val replaceIntervalInput = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "π.χ. 50000"
-            setText(state.tireReplacementIntervalKm.toString())
-        }
-        val replaceWarnInput = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "π.χ. 5000"
-            setText(state.tireReplacementWarnKm.toString())
-        }
-        val replaceYearsInput = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "π.χ. 5"
-            setText(state.tireReplacementMaxYears.toString())
-        }
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = "Ρυθμίσεις Ελαστικών",
+            mode = SheetMode.BOTTOM_SHEET,
+            anchor = anchor,
+            contentBuilder = { body, _ ->
+                body.addView(makeSwitchRow(activity, p, "Ειδοποίηση για αλλαγή ελαστικών", notifyEnabled) {
+                    notifyEnabled = it
+                })
 
-        val tireNoteInput = EditText(activity).apply {
-            hint = "Μάρκα / διάσταση ελαστικών (προαιρετικό)"
-            setText(state.tireNote)
-        }
-
-        container.addView(notifyRow)
-        container.addView(fieldLabel(activity, p, "Χιλιόμετρα τοποθέτησης"))
-        container.addView(tireKmRow)
-        container.addView(fieldLabel(activity, p, "Ημερομηνία τοποθέτησης"))
-        container.addView(tireDateRow)
-        container.addView(fieldLabel(activity, p, "Τελευταία εναλλαγή μπρος-πίσω (km)"))
-        container.addView(rotKmRow)
-        container.addView(fieldLabel(activity, p, "Όριο αλλαγής σετ (km)"))
-        container.addView(replaceIntervalInput)
-        container.addView(fieldLabel(activity, p, "Ειδοποίηση πριν από (km)"))
-        container.addView(replaceWarnInput)
-        container.addView(fieldLabel(activity, p, "Μέγιστη ηλικία ελαστικών (έτη)"))
-        container.addView(replaceYearsInput)
-        container.addView(fieldLabel(activity, p, "Μάρκα / διάσταση ελαστικών (προαιρετικό)"))
-        container.addView(tireNoteInput)
-
-        val scroll = ScrollView(activity).apply { addView(container) }
-        val dialog = UiTheme.dialogBuilder(activity, p)
-            .setTitle("Ρυθμίσεις Ελαστικών")
-            .setView(scroll)
-            .setPositiveButton("Αποθήκευση", null)
-            .setNegativeButton("Ακύρωση", null)
-            .create()
-        dialog.show()
-
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val tireKmRaw = tireKmInput.text?.toString()?.trim().orEmpty()
-            val tireKm = if (tireKmRaw.isEmpty()) null else {
-                parseWholeKm(tireKmRaw) ?: run {
-                    Toast.makeText(activity, "Μη έγκυρα km ελαστικών.", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
+                val installBox = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    visibility = if (installKmSet) View.VISIBLE else View.GONE
                 }
-            }
-            val rotKmRaw = rotKmInput.text?.toString()?.trim().orEmpty()
-            val rotKm = if (rotKmRaw.isEmpty()) null else {
-                parseWholeKm(rotKmRaw) ?: run {
-                    Toast.makeText(activity, "Μη έγκυρα km εναλλαγής.", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-            }
-            val intervalKm = parseWholeKm(replaceIntervalInput.text?.toString())?.roundToLong()?.toInt()
-            if (intervalKm == null || intervalKm < 5_000 || intervalKm > 200_000) {
-                Toast.makeText(activity, "Όριο αλλαγής ελαστικών: 5.000 – 200.000 km.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val warnKm = parseWholeKm(replaceWarnInput.text?.toString())?.roundToLong()?.toInt()
-            if (warnKm == null || warnKm < 500 || warnKm >= intervalKm) {
-                Toast.makeText(activity, "Ειδοποίηση: από 500 km έως μικρότερη από το όριο αλλαγής.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val maxYears = replaceYearsInput.text?.toString()?.trim()?.toIntOrNull()
-            if (maxYears == null || maxYears < 2 || maxYears > 10) {
-                Toast.makeText(activity, "Μέγιστη ηλικία ελαστικών: 2 – 10 έτη.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-
-            val latest = prefs.getTireBatteryState()
-            prefs.saveTireBatteryState(
-                latest.copy(
-                    tireInstallKm = tireKm,
-                    tireInstallEpochDay = tireDate,
-                    tireLastRotationKm = rotKm,
-                    tireNote = tireNoteInput.text?.toString()?.trim().orEmpty(),
-                    tireNotifiedCycleKey = null,
-                    tireReplacementIntervalKm = intervalKm,
-                    tireReplacementWarnKm = warnKm,
-                    tireReplacementMaxYears = maxYears,
-                    tireReplacementNotifyEnabled = notifySwitch.isChecked,
-                    tireReplaceNotifiedSoonKey = null,
-                    tireReplaceNotifiedOverdueKey = null
+                installDrum = TactileControls.createOdometerDrumPicker(
+                    activity, p, state.tireInstallKm ?: prefs.getOdometerKm(),
+                    "ΧΙΛΙΟΜΕΤΡΑ ΤΟΠΟΘΕΤΗΣΗΣ", wheelHeightDp = 100
                 )
-            )
-            MaintenanceChecker.checkAndNotify(activity)
-            onChanged()
-            dialog.dismiss()
-        }
+                installBox.addView(installDrum.view)
+                installBox.addView(UiTheme.createButton(activity, p, "Βάλε τρέχοντα km").apply {
+                    layoutParams = topMarginLp(activity, 8)
+                    setOnClickListener { installDrum.setKm(prefs.getOdometerKm()) }
+                })
+                body.addView(makeSwitchRow(activity, p, "Καταχωρημένα km τοποθέτησης", installKmSet) {
+                    installKmSet = it
+                    installBox.visibility = if (it) View.VISIBLE else View.GONE
+                })
+                body.addView(installBox)
+
+                body.addView(fieldLabel(activity, p, "Ημερομηνία τοποθέτησης"))
+                body.addView(datePickerRow(activity, p, tireDate) { tireDate = it })
+
+                val rotBox = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    visibility = if (rotKmSet) View.VISIBLE else View.GONE
+                }
+                rotDrum = TactileControls.createOdometerDrumPicker(
+                    activity, p, state.tireLastRotationKm ?: prefs.getOdometerKm(),
+                    "ΤΕΛΕΥΤΑΙΑ ΕΝΑΛΛΑΓΗ", wheelHeightDp = 100
+                )
+                rotBox.addView(rotDrum.view)
+                rotBox.addView(UiTheme.createButton(activity, p, "Βάλε τρέχοντα km").apply {
+                    layoutParams = topMarginLp(activity, 8)
+                    setOnClickListener { rotDrum.setKm(prefs.getOdometerKm()) }
+                })
+                body.addView(makeSwitchRow(activity, p, "Τελευταία εναλλαγή μπρος-πίσω", rotKmSet) {
+                    rotKmSet = it
+                    rotBox.visibility = if (it) View.VISIBLE else View.GONE
+                })
+                body.addView(rotBox)
+
+                repIntervalRuler = TactileControls.createRulerField(
+                    activity, p, "Όριο αλλαγής σετ (km)",
+                    min = 15000, max = 100000, step = 1000, majorEvery = 10,
+                    initial = state.tireReplacementIntervalKm.coerceIn(15000, 100000),
+                    formatReadout = { MaintenanceEvaluator.formatKmWhole(it) },
+                    formatTick = { TactileControls.formatCompactKm(it) },
+                    presets = listOf(30000, 40000, 50000, 60000, 70000)
+                )
+                body.addView(repIntervalRuler.view)
+
+                repWarnRuler = TactileControls.createRulerField(
+                    activity, p, "Ειδοποίηση πριν από (km)",
+                    min = 500, max = 15000, step = 500, majorEvery = 5,
+                    initial = state.tireReplacementWarnKm.coerceIn(500, 15000),
+                    formatReadout = { MaintenanceEvaluator.formatKmWhole(it) },
+                    formatTick = { TactileControls.formatCompactKm(it) },
+                    presets = listOf(2000, 3000, 5000, 8000)
+                )
+                body.addView(repWarnRuler.view)
+
+                maxYearsStepper = TactileControls.createIntStepper(
+                    activity, p, "Μέγιστη ηλικία ελαστικών",
+                    min = 2, max = 10, step = 1,
+                    initial = state.tireReplacementMaxYears.coerceIn(2, 10),
+                    formatValue = { y -> "$y έτη" },
+                    presets = listOf(4, 5, 6, 7)
+                )
+                body.addView(maxYearsStepper.view)
+
+                body.addView(fieldLabel(activity, p, "Μάρκα / διάσταση"))
+                body.addView(noteInput)
+            },
+            footerBuilder = { footer, handle ->
+                footer.addView(UiTheme.createButton(activity, p, "Ακύρωση").apply {
+                    layoutParams = footerBtnLp(activity, marginEndDp = 8)
+                    setOnClickListener { handle.dismiss() }
+                })
+                footer.addView(UiTheme.createButton(activity, p, "Αποθήκευση", primary = true).apply {
+                    layoutParams = footerBtnLp(activity)
+                    setOnClickListener {
+                        val intervalKm = repIntervalRuler.getValue()
+                        val warnKm = repWarnRuler.getValue().coerceAtMost(intervalKm - 500)
+                        val latest = prefs.getTireBatteryState()
+                        prefs.saveTireBatteryState(
+                            latest.copy(
+                                tireInstallKm = if (installKmSet) installDrum.getKm() else null,
+                                tireInstallEpochDay = tireDate,
+                                tireLastRotationKm = if (rotKmSet) rotDrum.getKm() else null,
+                                tireNote = noteInput.text?.toString()?.trim().orEmpty(),
+                                tireNotifiedCycleKey = null,
+                                tireReplacementIntervalKm = intervalKm,
+                                tireReplacementWarnKm = warnKm.coerceAtLeast(500),
+                                tireReplacementMaxYears = maxYearsStepper.getValue(),
+                                tireReplacementNotifyEnabled = notifyEnabled,
+                                tireReplaceNotifiedSoonKey = null,
+                                tireReplaceNotifiedOverdueKey = null
+                            )
+                        )
+                        AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
+                        AppMotion.confirmHaptic(this)
+                        handle.dismiss()
+                        onChanged()
+                    }
+                })
+            }
+        )
     }
 
     fun showVehicleInfoDialog(
         activity: Activity,
         p: ThemePalette,
         prefs: PrefsRepository,
+        anchor: View? = null,
         onVehicleChanged: () -> Unit,
         onOpenAppearance: () -> Unit
     ) {
         val profile = prefs.getVehicleProfile()
-        val container = dialogVerticalContainer(activity)
-        val specs = buildList {
-            add("Όνομα" to profile.resolvedDisplayName())
-            if (profile.make.isNotBlank()) add("Μάρκα" to profile.make)
-            if (profile.model.isNotBlank()) add("Μοντέλο" to profile.model)
-            if (profile.modelSpec.isNotBlank() && profile.modelSpec != listOf(profile.make, profile.model).filter { it.isNotBlank() }.joinToString(" ")) {
-                add("Έκδοση" to profile.modelSpec)
-            }
-            if (profile.year.isNotBlank()) add("Έτος" to profile.year)
-            add("Καύσιμο" to profile.effectiveFuelLabel())
-            if (profile.fuelType != FuelType.ELECTRIC) {
-                add("Χρονισμός" to profile.timingType.label)
-            }
-            if (profile.engine.isNotBlank()) add("Κινητήρας" to profile.engine)
-            if (profile.oilSpec.isNotBlank()) add("Λάδια" to profile.oilSpec)
-            if (profile.licensePlate.isNotBlank()) add("Πινακίδα" to profile.licensePlate)
-            if (profile.vin.isNotBlank()) add("Αριθμός πλαισίου (VIN)" to profile.vin)
-            if (profile.notes.isNotBlank()) add("Σημειώσεις" to profile.notes)
-            add("Οδόμετρο" to MaintenanceEvaluator.formatKmWhole(prefs.getOdometerKm()))
-            add(
-                "Έκδοση εφαρμογής" to
-                    "v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE}) • ${AppUpdater.currentChannel().label}"
-            )
-        }
-        specs.forEachIndexed { idx, (label, value) ->
-            if (idx > 0) {
-                container.addView(UiTheme.horizontalDivider(activity, p))
-            }
-            container.addView(TextView(activity).apply {
-                text = label
-                setTextColor(p.textSecondary)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            })
-            container.addView(TextView(activity).apply {
-                text = value
-                setTextColor(p.textPrimary)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-                typeface = Typeface.DEFAULT_BOLD
-                setPadding(0, UiTheme.dp(activity, 2), 0, UiTheme.dp(activity, 2))
-            })
-        }
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = profile.resolvedDisplayName(),
+            subtitle = profile.subtitleLine(),
+            mode = SheetMode.CONTAINER_EXPAND,
+            anchor = anchor,
+            contentBuilder = { body, handle ->
+                val specs = buildList {
+                    if (profile.make.isNotBlank()) add("Μάρκα" to profile.make)
+                    if (profile.model.isNotBlank()) add("Μοντέλο" to profile.model)
+                    if (profile.year.isNotBlank()) add("Έτος" to profile.year)
+                    add("Καύσιμο" to profile.effectiveFuelLabel())
+                    if (profile.fuelType != FuelType.ELECTRIC) add("Χρονισμός" to profile.timingType.label)
+                    if (profile.engine.isNotBlank()) add("Κινητήρας" to profile.engine)
+                    if (profile.oilSpec.isNotBlank()) add("Λάδια" to profile.oilSpec)
+                    if (profile.licensePlate.isNotBlank()) add("Πινακίδα" to profile.licensePlate)
+                    if (profile.vin.isNotBlank()) add("VIN" to profile.vin)
+                    add("Οδόμετρο" to MaintenanceEvaluator.formatKmWhole(prefs.getOdometerKm()))
+                    add("Έκδοση" to "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) • ${AppUpdater.currentChannel().label}")
+                }
+                specs.forEachIndexed { idx, (label, value) ->
+                    if (idx > 0) body.addView(UiTheme.insetDivider(activity, p, startMarginDp = 0))
+                    val row = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(0, UiTheme.dp(activity, 8), 0, UiTheme.dp(activity, 8))
+                    }
+                    row.addView(TextView(activity).apply {
+                        text = label
+                        setTextColor(p.textSecondary)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    row.addView(TextView(activity).apply {
+                        text = value
+                        setTextColor(p.textPrimary)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                        typeface = Typeface.DEFAULT_BOLD
+                    })
+                    body.addView(row)
+                }
 
-        container.addView(UiTheme.horizontalDivider(activity, p))
-        val editBtn = UiTheme.createButton(activity, p, "Επεξεργασία οχήματος", primary = true).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = UiTheme.dp(activity, 4)
+                body.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(1, UiTheme.dp(activity, 12)) })
+                body.addView(actionButton(activity, p, "Επεξεργασία οχήματος", primary = true) {
+                    handle.dismiss()
+                    showEditVehicleProfileDialog(activity, p, prefs, anchor, onVehicleChanged)
+                })
+                body.addView(actionButton(activity, p, "Στυλ οδομέτρου & εμφάνιση") {
+                    handle.dismiss()
+                    onOpenAppearance()
+                })
+                body.addView(actionButton(activity, p, "Οδηγός νέου οχήματος", bottomMarginDp = 0) {
+                    handle.dismiss()
+                    showVehicleSetupWizard(activity, p, prefs, isFirstRun = false, anchor = anchor, onCompleted = onVehicleChanged)
+                })
             }
-        }
-        val appearanceBtn = UiTheme.createButton(activity, p, "Στυλ οδομέτρου & εμφάνιση").apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = UiTheme.dp(activity, 8)
-            }
-        }
-        val wizardBtn = UiTheme.createButton(activity, p, "Οδηγός νέου οχήματος").apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = UiTheme.dp(activity, 8)
-            }
-        }
-        container.addView(editBtn)
-        container.addView(appearanceBtn)
-        container.addView(wizardBtn)
-
-        val scroll = ScrollView(activity).apply { addView(container) }
-        val dialog = UiTheme.dialogBuilder(activity, p)
-            .setTitle("Στοιχεία οχήματος")
-            .setView(scroll)
-            .setPositiveButton("Κλείσιμο", null)
-            .create()
-
-        editBtn.setOnClickListener {
-            dialog.dismiss()
-            showEditVehicleProfileDialog(activity, p, prefs, onVehicleChanged)
-        }
-        appearanceBtn.setOnClickListener {
-            dialog.dismiss()
-            onOpenAppearance()
-        }
-        wizardBtn.setOnClickListener {
-            dialog.dismiss()
-            showVehicleSetupWizard(activity, p, prefs, isFirstRun = false, onCompleted = onVehicleChanged)
-        }
-        dialog.show()
+        )
     }
 
     fun showVehicleSetupWizard(
@@ -840,1114 +1011,729 @@ object AppDialogs {
         p: ThemePalette,
         prefs: PrefsRepository,
         isFirstRun: Boolean,
+        anchor: View? = null,
         onCompleted: () -> Unit
     ) {
         val current = prefs.getVehicleProfile()
         var selectedFuel = current.fuelType
         var selectedTiming = current.timingType
+        val maxYear = LocalDate.now().year.coerceAtLeast(2026)
+        val years = Array(maxYear - 1979) { (maxYear - it).toString() }
+        val initYearIdx = years.indexOf(current.year.trim()).takeIf { it >= 0 } ?: (years.indexOf("2018").takeIf { it >= 0 } ?: 0)
 
-        val container = dialogVerticalContainer(activity)
-        container.addView(TextView(activity).apply {
-            text = if (isFirstRun) {
-                "Συμπληρώστε τα στοιχεία του αυτοκινήτου σας για να προσαρμοστεί αυτόματα το πρόγραμμα σέρβις, τα έγγραφα και οι ειδοποιήσεις."
-            } else {
-                "Επιλέξτε τα στοιχεία του νέου οχήματος. Μπορείτε να εφαρμόσετε το αντίστοιχο πρότυπο συντήρησης."
-            }
-            setTextColor(p.textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setLineSpacing(UiTheme.dp(activity, 2).toFloat(), 1f)
-            setPadding(0, 0, 0, UiTheme.dp(activity, 8))
-        })
+        val makeInput = TactileControls.createStyledInput(activity, p, "π.χ. Toyota, VW, Peugeot", current.make)
+        val modelInput = TactileControls.createStyledInput(activity, p, "π.χ. Golf, 208, i20", current.model)
+        val engineInput = TactileControls.createStyledInput(activity, p, "π.χ. 1.0 TSI, 1.5 dCi", current.engine)
+        var applySchedule = isFirstRun
+        lateinit var yearWheel: TactileControls.WheelPickerController
+        var odoDrum: TactileControls.OdometerDrumController? = null
 
-        val makeInput = EditText(activity).apply {
-            hint = "π.χ. Toyota, VW, Peugeot, Hyundai"
-            setText(current.make)
-            setSingleLine(true)
-        }
-        val modelInput = EditText(activity).apply {
-            hint = "π.χ. Golf, 208, i20, Yaris"
-            setText(current.model)
-            setSingleLine(true)
-        }
-        val yearInput = EditText(activity).apply {
-            hint = "π.χ. 2018"
-            inputType = InputType.TYPE_CLASS_NUMBER
-            setText(current.year)
-            setSingleLine(true)
-        }
-        val engineInput = EditText(activity).apply {
-            hint = "π.χ. 1.0 TSI, 1.4 VVT-i, 1.5 dCi (προαιρετικό)"
-            setText(current.engine)
-            setSingleLine(true)
-        }
-        val odoInput = EditText(activity).apply {
-            hint = "π.χ. 112500 (προαιρετικό)"
-            inputType = InputType.TYPE_CLASS_NUMBER
-            if (prefs.isOdometerInitialized()) {
-                setText(prefs.getOdometerKm().roundToLong().toString())
-            }
-            setSingleLine(true)
-        }
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = if (isFirstRun) "Ρύθμιση οχήματος" else "Οδηγός νέου οχήματος",
+            subtitle = "Προσαρμόζει αυτόματα το πρόγραμμα σέρβις & τα έγγραφα",
+            mode = SheetMode.BOTTOM_SHEET,
+            anchor = anchor,
+            cancelable = true,
+            onDismiss = null,
+            contentBuilder = { body, _ ->
+                body.addView(fieldLabel(activity, p, "Δημοφιλείς μάρκες"))
+                val popularMakes = listOf("Toyota", "VW", "Peugeot", "Hyundai", "BMW", "Opel", "Ford", "Fiat", "Kia", "Mercedes", "Nissan", "Tesla")
+                body.addView(buildChipGrid(activity, popularMakes, columns = 4) { makeName ->
+                    makeSelectableChip(activity, p, makeName, makeName.equals(makeInput.text?.toString()?.trim(), ignoreCase = true)) {
+                        makeInput.setText(makeName)
+                        makeInput.setSelection(makeName.length)
+                    }
+                })
 
-        container.addView(fieldLabel(activity, p, "Δημοφιλείς μάρκες"))
-        val popularMakes = listOf("Toyota", "VW", "Peugeot", "Hyundai", "BMW", "Opel", "Ford", "Fiat", "Kia", "Mercedes", "Nissan", "Tesla")
-        val makeChipViews = mutableMapOf<String, TextView>()
-        fun styleSelectableChip(tv: TextView, selected: Boolean) {
-            tv.background = if (selected) {
-                UiTheme.roundedRect(activity, p.accent, 10)
-            } else {
-                UiTheme.roundedRect(activity, p.secondaryBtnBg, 10, p.cardBorder, 1)
-            }
-            tv.setTextColor(if (selected) p.accentText else p.secondaryBtnText)
-            tv.typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-        }
-        fun refreshMakeChips() {
-            val typed = makeInput.text?.toString()?.trim().orEmpty()
-            makeChipViews.forEach { (m, tv) -> styleSelectableChip(tv, m.equals(typed, ignoreCase = true)) }
-        }
-        container.addView(buildChipGrid(activity, popularMakes, columns = 4) { makeName ->
-            val tv = TextView(activity).apply {
-                text = makeName
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                gravity = Gravity.CENTER
-                maxLines = 1
-                isClickable = true
-                isFocusable = true
-                setPadding(UiTheme.dp(activity, 4), UiTheme.dp(activity, 8), UiTheme.dp(activity, 4), UiTheme.dp(activity, 8))
-                setOnClickListener {
-                    makeInput.setText(makeName)
-                    makeInput.setSelection(makeName.length)
-                    refreshMakeChips()
+                body.addView(fieldLabel(activity, p, "Μάρκα"))
+                body.addView(makeInput)
+                body.addView(fieldLabel(activity, p, "Μοντέλο"))
+                body.addView(modelInput)
+
+                yearWheel = TactileControls.createAlarmWheelPicker(
+                    context = activity, p = p, label = "Έτος κυκλοφορίας",
+                    displayValues = years, initialIndex = initYearIdx, wheelHeightDp = 106
+                )
+                body.addView(yearWheel.view)
+
+                body.addView(fieldLabel(activity, p, "Κινητήρας (προαιρετικό)"))
+                body.addView(engineInput)
+
+                body.addView(fieldLabel(activity, p, "Τύπος καυσίμου"))
+                val fuelChips = mutableMapOf<FuelType, TextView>()
+                val timingLabel = fieldLabel(activity, p, "Χρονισμός κινητήρα")
+                val timingChips = mutableMapOf<TimingType, TextView>()
+                lateinit var timingGrid: LinearLayout
+
+                fun refreshFT() {
+                    fuelChips.forEach { (ft, tv) -> styleChip(activity, p, tv, ft == selectedFuel) }
+                    val isEv = selectedFuel == FuelType.ELECTRIC
+                    timingLabel.visibility = if (isEv) View.GONE else View.VISIBLE
+                    timingGrid.visibility = if (isEv) View.GONE else View.VISIBLE
+                    if (isEv) selectedTiming = TimingType.NONE
+                    else if (selectedTiming == TimingType.NONE) selectedTiming = TimingType.CHAIN
+                    timingChips.forEach { (tt, tv) -> styleChip(activity, p, tv, tt == selectedTiming) }
                 }
-            }
-            makeChipViews[makeName] = tv
-            tv
-        })
-        refreshMakeChips()
 
-        container.addView(fieldLabel(activity, p, "Μάρκα"))
-        container.addView(makeInput)
-        container.addView(fieldLabel(activity, p, "Μοντέλο"))
-        container.addView(modelInput)
-
-        val yearEngRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-        val yearCol = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = UiTheme.dp(activity, 8)
-            }
-        }
-        yearCol.addView(fieldLabel(activity, p, "Έτος"))
-        yearCol.addView(yearInput)
-        val engCol = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.5f)
-        }
-        engCol.addView(fieldLabel(activity, p, "Κινητήρας"))
-        engCol.addView(engineInput)
-        yearEngRow.addView(yearCol)
-        yearEngRow.addView(engCol)
-        container.addView(yearEngRow)
-
-        container.addView(fieldLabel(activity, p, "Τύπος καυσίμου"))
-        val fuelButtons = mutableMapOf<FuelType, TextView>()
-        val timingLabel = fieldLabel(activity, p, "Χρονισμός κινητήρα")
-        val timingButtons = mutableMapOf<TimingType, TextView>()
-        lateinit var timingGrid: LinearLayout
-
-        fun refreshFuelAndTiming() {
-            fuelButtons.forEach { (ft, tv) -> styleSelectableChip(tv, ft == selectedFuel) }
-            val isEv = selectedFuel == FuelType.ELECTRIC
-            timingLabel.visibility = if (isEv) View.GONE else View.VISIBLE
-            timingGrid.visibility = if (isEv) View.GONE else View.VISIBLE
-            if (isEv) {
-                selectedTiming = TimingType.NONE
-            } else if (selectedTiming == TimingType.NONE) {
-                selectedTiming = TimingType.CHAIN
-            }
-            timingButtons.forEach { (tt, tv) -> styleSelectableChip(tv, tt == selectedTiming) }
-        }
-
-        container.addView(buildChipGrid(activity, FuelType.values().toList(), columns = 3) { ft ->
-            val tv = TextView(activity).apply {
-                text = ft.shortLabel
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                gravity = Gravity.CENTER
-                maxLines = 1
-                isClickable = true
-                isFocusable = true
-                setPadding(UiTheme.dp(activity, 6), UiTheme.dp(activity, 9), UiTheme.dp(activity, 6), UiTheme.dp(activity, 9))
-                setOnClickListener {
-                    selectedFuel = ft
-                    refreshFuelAndTiming()
+                body.addView(buildChipGrid(activity, FuelType.values().toList(), columns = 3) { ft ->
+                    makeSelectableChip(activity, p, ft.shortLabel, ft == selectedFuel) {
+                        selectedFuel = ft
+                        refreshFT()
+                    }.also { fuelChips[ft] = it }
+                })
+                timingGrid = buildChipGrid(activity, listOf(TimingType.CHAIN, TimingType.BELT), columns = 2) { tt ->
+                    makeSelectableChip(activity, p, tt.label, tt == selectedTiming) {
+                        selectedTiming = tt
+                        refreshFT()
+                    }.also { timingChips[tt] = it }
                 }
-            }
-            fuelButtons[ft] = tv
-            tv
-        })
+                body.addView(timingLabel)
+                body.addView(timingGrid)
+                refreshFT()
 
-        timingGrid = buildChipGrid(activity, listOf(TimingType.CHAIN, TimingType.BELT), columns = 2) { tt ->
-            val tv = TextView(activity).apply {
-                text = tt.label
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                gravity = Gravity.CENTER
-                maxLines = 1
-                isClickable = true
-                isFocusable = true
-                setPadding(UiTheme.dp(activity, 6), UiTheme.dp(activity, 9), UiTheme.dp(activity, 6), UiTheme.dp(activity, 9))
-                setOnClickListener {
-                    selectedTiming = tt
-                    refreshFuelAndTiming()
+                if (isFirstRun || !prefs.isOdometerInitialized()) {
+                    odoDrum = TactileControls.createOdometerDrumPicker(
+                        activity, p, prefs.getOdometerKm(), "ΤΡΕΧΟΝΤΑ ΧΙΛΙΟΜΕΤΡΑ", wheelHeightDp = 104
+                    )
+                    body.addView(odoDrum!!.view.apply { layoutParams = topMarginLp(activity, 8) })
                 }
-            }
-            timingButtons[tt] = tv
-            tv
-        }
-        container.addView(timingLabel)
-        container.addView(timingGrid)
-        refreshFuelAndTiming()
 
-        if (isFirstRun || !prefs.isOdometerInitialized()) {
-            container.addView(fieldLabel(activity, p, "Τρέχοντα χιλιόμετρα (km)"))
-            container.addView(odoInput)
-        }
-
-        val applyScheduleSwitch = Switch(activity).apply {
-            text = "Προσαρμογή προγράμματος σέρβις & εγγράφων"
-            setTextColor(p.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            isChecked = isFirstRun
-            UiTheme.styleSwitch(this, p)
-            setPadding(0, UiTheme.dp(activity, 12), 0, UiTheme.dp(activity, 4))
-        }
-        container.addView(applyScheduleSwitch)
-
-        val scroll = ScrollView(activity).apply { addView(container) }
-        val dialog = UiTheme.dialogBuilder(activity, p)
-            .setTitle(if (isFirstRun) "Ρύθμιση οχήματος" else "Οδηγός νέου οχήματος")
-            .setView(scroll)
-            .setPositiveButton("Αποθήκευση & Ρύθμιση", null)
-            .setNegativeButton(if (isFirstRun) "Παράλειψη" else "Ακύρωση") { _, _ ->
-                if (isFirstRun) {
-                    prefs.setVehicleConfigured(true)
-                }
+                body.addView(makeSwitchRow(activity, p, "Προσαρμογή προγράμματος & εγγράφων", applySchedule) {
+                    applySchedule = it
+                })
+            },
+            footerBuilder = { footer, handle ->
+                footer.addView(UiTheme.createButton(activity, p, if (isFirstRun) "Παράλειψη" else "Ακύρωση").apply {
+                    layoutParams = footerBtnLp(activity, marginEndDp = 8)
+                    setOnClickListener {
+                        if (isFirstRun) prefs.setVehicleConfigured(true)
+                        handle.dismiss()
+                    }
+                })
+                footer.addView(UiTheme.createButton(activity, p, "Αποθήκευση", primary = true).apply {
+                    layoutParams = footerBtnLp(activity)
+                    setOnClickListener {
+                        val make = makeInput.text?.toString()?.trim().orEmpty()
+                        val model = modelInput.text?.toString()?.trim().orEmpty()
+                        if (make.isEmpty() && model.isEmpty()) {
+                            handle.showError("Συμπληρώστε τουλάχιστον μάρκα ή μοντέλο.")
+                            return@setOnClickListener
+                        }
+                        val display = listOf(make, model).filter { it.isNotEmpty() }.joinToString(" ")
+                        val yearStr = years[yearWheel.getValue()]
+                        val profile = current.copy(
+                            displayName = display,
+                            make = make,
+                            model = model,
+                            modelSpec = display,
+                            year = yearStr,
+                            engine = engineInput.text?.toString()?.trim().orEmpty(),
+                            fuelType = selectedFuel,
+                            timingType = selectedTiming,
+                            fuel = selectedFuel.label
+                        )
+                        prefs.applyVehicleSetup(
+                            profile = profile,
+                            applyRecommendedSchedule = applySchedule,
+                            initialOdometerKm = odoDrum?.getKm()
+                        )
+                        AppMotion.confirmHaptic(this)
+                        handle.dismiss()
+                        onCompleted()
+                        AppSnackbar.show(activity, p, "Ρυθμίστηκε για $display!")
+                    }
+                })
             }
-            .create()
-        dialog.show()
-
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val make = makeInput.text?.toString()?.trim().orEmpty()
-            val model = modelInput.text?.toString()?.trim().orEmpty()
-            if (make.isEmpty() && model.isEmpty()) {
-                Toast.makeText(activity, "Συμπληρώστε τουλάχιστον μάρκα ή μοντέλο.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val display = listOf(make, model).filter { it.isNotEmpty() }.joinToString(" ")
-            val odoKm = if (isFirstRun || !prefs.isOdometerInitialized()) {
-                parseWholeKm(odoInput.text?.toString())
-            } else {
-                null
-            }
-            val profile = current.copy(
-                displayName = display,
-                make = make,
-                model = model,
-                modelSpec = display,
-                year = yearInput.text?.toString()?.trim().orEmpty(),
-                engine = engineInput.text?.toString()?.trim().orEmpty(),
-                fuelType = selectedFuel,
-                timingType = selectedTiming,
-                fuel = selectedFuel.label
-            )
-            prefs.applyVehicleSetup(
-                profile = profile,
-                applyRecommendedSchedule = applyScheduleSwitch.isChecked,
-                initialOdometerKm = odoKm
-            )
-            onCompleted()
-            dialog.dismiss()
-            Toast.makeText(activity, "Η εφαρμογή ρυθμίστηκε για $display!", Toast.LENGTH_SHORT).show()
-        }
+        )
     }
 
     fun showOdometerStylePickerDialog(
         activity: Activity,
         p: ThemePalette,
         prefs: PrefsRepository,
+        anchor: View? = null,
         onApplied: () -> Unit
     ) {
         val appearance = prefs.getAppAppearance()
         var selectedStyle = appearance.odometerStyle
-        val container = dialogVerticalContainer(activity)
 
-        val previewOdo = OdometerView(activity).apply {
-            setVisuals(selectedStyle, p)
-            setOdometer(
-                totalKm = prefs.getOdometerKm(),
-                tripKm = TrackingState.current.currentTripKm,
-                gpsActive = TrackingState.current.gpsActive,
-                animate = false
-            )
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                UiTheme.dp(activity, 124)
-            ).apply {
-                bottomMargin = UiTheme.dp(activity, 12)
-            }
-        }
-        container.addView(previewOdo)
-
-        val optionCards = mutableMapOf<OdometerStyle, LinearLayout>()
-        val optionTitles = mutableMapOf<OdometerStyle, TextView>()
-        val optionSubs = mutableMapOf<OdometerStyle, TextView>()
-
-        fun refreshOptions() {
-            previewOdo.setVisuals(selectedStyle, p)
-            OdometerStyle.values().forEach { style ->
-                val isSel = style == selectedStyle
-                optionCards[style]?.background = if (isSel) {
-                    UiTheme.roundedRect(activity, p.accentSoftBg, 12, p.accent, 2)
-                } else {
-                    UiTheme.roundedRect(activity, p.bg, 12, p.cardBorder, 1)
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = "Στυλ οδομέτρου",
+            mode = SheetMode.CONTAINER_EXPAND,
+            anchor = anchor,
+            contentBuilder = { body, _ ->
+                val previewOdo = OdometerView(activity).apply {
+                    setVisuals(selectedStyle, p)
+                    setOdometer(prefs.getOdometerKm(), TrackingState.current.currentTripKm, TrackingState.current.gpsActive, animate = false)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        UiTheme.dp(activity, 120)
+                    ).apply { bottomMargin = UiTheme.dp(activity, 12) }
                 }
-                optionTitles[style]?.setTextColor(if (isSel) p.accent else p.textPrimary)
-                optionSubs[style]?.setTextColor(p.textSecondary)
-            }
-        }
+                body.addView(previewOdo)
 
-        OdometerStyle.values().forEach { style ->
-            val card = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                isClickable = true
-                isFocusable = true
-                val pad = UiTheme.dp(activity, 12)
-                setPadding(pad, pad, pad, pad)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = UiTheme.dp(activity, 8)
+                val cards = mutableMapOf<OdometerStyle, LinearLayout>()
+                val titles = mutableMapOf<OdometerStyle, TextView>()
+                fun refresh() {
+                    OdometerStyle.values().forEach { st ->
+                        val sel = st == selectedStyle
+                        cards[st]?.background = if (sel) {
+                            UiTheme.roundedRect(activity, p.accentSoftBg, 12, p.accent, 2)
+                        } else {
+                            UiTheme.roundedRect(activity, p.secondaryBtnBg, 12, p.cardBorder, 1)
+                        }
+                        titles[st]?.setTextColor(if (sel) p.accent else p.textPrimary)
+                    }
                 }
-                setOnClickListener {
-                    selectedStyle = style
-                    refreshOptions()
+                OdometerStyle.values().forEach { style ->
+                    val card = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        isClickable = true
+                        isFocusable = true
+                        val pad = UiTheme.dp(activity, 12)
+                        setPadding(pad, pad, pad, pad)
+                        layoutParams = bottomMarginLp(activity, 8)
+                        setOnClickListener {
+                            if (selectedStyle != style) {
+                                selectedStyle = style
+                                AppMotion.tickHaptic(this)
+                                AppMotion.animateOdometerStyleChange(previewOdo) {
+                                    previewOdo.setVisuals(selectedStyle, p)
+                                }
+                                refresh()
+                            }
+                        }
+                    }
+                    val t = TextView(activity).apply {
+                        text = style.label
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                        typeface = Typeface.DEFAULT_BOLD
+                    }
+                    card.addView(t)
+                    card.addView(TextView(activity).apply {
+                        text = style.description
+                        setTextColor(p.textSecondary)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                        setPadding(0, UiTheme.dp(activity, 2), 0, 0)
+                    })
+                    cards[style] = card
+                    titles[style] = t
+                    body.addView(card)
                 }
+                refresh()
+            },
+            footerBuilder = { footer, handle ->
+                footer.addView(UiTheme.createButton(activity, p, "Ακύρωση").apply {
+                    layoutParams = footerBtnLp(activity, marginEndDp = 8)
+                    setOnClickListener { handle.dismiss() }
+                })
+                footer.addView(UiTheme.createButton(activity, p, "Εφαρμογή", primary = true).apply {
+                    layoutParams = footerBtnLp(activity)
+                    setOnClickListener {
+                        prefs.saveAppAppearance(appearance.copy(odometerStyle = selectedStyle))
+                        AppMotion.confirmHaptic(this)
+                        handle.dismiss()
+                        onApplied()
+                    }
+                })
             }
-            val titleTv = TextView(activity).apply {
-                text = style.label
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-                typeface = Typeface.DEFAULT_BOLD
-            }
-            val subTv = TextView(activity).apply {
-                text = style.description
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setPadding(0, UiTheme.dp(activity, 2), 0, 0)
-            }
-            card.addView(titleTv)
-            card.addView(subTv)
-            optionCards[style] = card
-            optionTitles[style] = titleTv
-            optionSubs[style] = subTv
-            container.addView(card)
-        }
-        refreshOptions()
-
-        val scroll = ScrollView(activity).apply { addView(container) }
-        UiTheme.dialogBuilder(activity, p)
-            .setTitle("Στυλ οδομέτρου")
-            .setView(scroll)
-            .setPositiveButton("Εφαρμογή") { _, _ ->
-                prefs.saveAppAppearance(appearance.copy(odometerStyle = selectedStyle))
-                onApplied()
-            }
-            .setNegativeButton("Ακύρωση", null)
-            .show()
+        )
     }
 
     fun showEditVehicleProfileDialog(
         activity: Activity,
         p: ThemePalette,
         prefs: PrefsRepository,
+        anchor: View? = null,
         onChanged: () -> Unit
     ) {
         val current = prefs.getVehicleProfile()
         var selectedFuel = current.fuelType
         var selectedTiming = current.timingType
-        val container = dialogVerticalContainer(activity)
+        val maxYear = LocalDate.now().year.coerceAtLeast(2026)
+        val years = Array(maxYear - 1979) { (maxYear - it).toString() }
+        val initYearIdx = years.indexOf(current.year.trim()).takeIf { it >= 0 } ?: 0
 
-        val displayNameInput = EditText(activity).apply {
-            hint = "π.χ. Golf GTI, Yaris Hybrid"
-            setText(current.displayName)
-        }
-        val makeInput = EditText(activity).apply {
-            hint = "π.χ. Toyota, VW, Peugeot"
-            setText(current.make)
-        }
-        val modelInput = EditText(activity).apply {
-            hint = "π.χ. Golf, 208, i20"
-            setText(current.model)
-        }
-        val yearInput = EditText(activity).apply {
-            hint = "π.χ. 2018"
-            inputType = InputType.TYPE_CLASS_NUMBER
-            setText(current.year)
-        }
-        val engineInput = EditText(activity).apply {
-            hint = "π.χ. 1.0 TSI, 1.5 dCi, 1.4 VVT-i"
-            setText(current.engine)
-        }
-        val oilSpecInput = EditText(activity).apply {
-            hint = "π.χ. 5W-30 • 15.000 km / 12 μήνες"
-            setText(current.oilSpec)
-        }
-        val plateInput = EditText(activity).apply {
-            hint = "π.χ. ΑΒΓ-1234 (προαιρετικό)"
-            setText(current.licensePlate)
-        }
-        val vinInput = EditText(activity).apply {
-            hint = "17 χαρακτήρες (προαιρετικό)"
-            setText(current.vin)
-        }
-        val notesInput = EditText(activity).apply {
-            hint = "Σημειώσεις (προαιρετικό)"
-            setText(current.notes)
-        }
+        val displayNameInput = TactileControls.createStyledInput(activity, p, "Όνομα εμφάνισης", current.displayName)
+        val makeInput = TactileControls.createStyledInput(activity, p, "Μάρκα", current.make)
+        val modelInput = TactileControls.createStyledInput(activity, p, "Μοντέλο", current.model)
+        val engineInput = TactileControls.createStyledInput(activity, p, "π.χ. 1.0 TSI", current.engine)
+        val oilSpecInput = TactileControls.createStyledInput(activity, p, "π.χ. 5W-30", current.oilSpec)
+        val plateInput = TactileControls.createStyledInput(activity, p, "π.χ. ΑΒΓ-1234", current.licensePlate)
+        val vinInput = TactileControls.createStyledInput(activity, p, "17 χαρακτήρες", current.vin)
+        val notesInput = TactileControls.createStyledInput(activity, p, "Σημειώσεις", current.notes, singleLine = false)
+        lateinit var yearWheel: TactileControls.WheelPickerController
 
-        container.addView(fieldLabel(activity, p, "Όνομα εμφάνισης (κεφαλίδα)"))
-        container.addView(displayNameInput)
-        container.addView(fieldLabel(activity, p, "Μάρκα"))
-        container.addView(makeInput)
-        container.addView(fieldLabel(activity, p, "Μοντέλο"))
-        container.addView(modelInput)
-        container.addView(fieldLabel(activity, p, "Έτος κυκλοφορίας"))
-        container.addView(yearInput)
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = "Επεξεργασία οχήματος",
+            mode = SheetMode.BOTTOM_SHEET,
+            anchor = anchor,
+            contentBuilder = { body, _ ->
+                body.addView(fieldLabel(activity, p, "Όνομα εμφάνισης (κεφαλίδα)"))
+                body.addView(displayNameInput)
+                body.addView(fieldLabel(activity, p, "Μάρκα"))
+                body.addView(makeInput)
+                body.addView(fieldLabel(activity, p, "Μοντέλο"))
+                body.addView(modelInput)
 
-        fun styleChip(tv: TextView, selected: Boolean) {
-            tv.background = if (selected) {
-                UiTheme.roundedRect(activity, p.accent, 10)
-            } else {
-                UiTheme.roundedRect(activity, p.secondaryBtnBg, 10, p.cardBorder, 1)
-            }
-            tv.setTextColor(if (selected) p.accentText else p.secondaryBtnText)
-            tv.typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-        }
+                yearWheel = TactileControls.createAlarmWheelPicker(
+                    activity, p, "Έτος κυκλοφορίας", years, initYearIdx, wheelHeightDp = 104
+                )
+                body.addView(yearWheel.view)
 
-        val fuelButtons = mutableMapOf<FuelType, TextView>()
-        val timingLabel = fieldLabel(activity, p, "Χρονισμός κινητήρα")
-        val timingButtons = mutableMapOf<TimingType, TextView>()
-        lateinit var timingGrid: LinearLayout
-        fun refreshFT() {
-            fuelButtons.forEach { (ft, tv) -> styleChip(tv, ft == selectedFuel) }
-            val isEv = selectedFuel == FuelType.ELECTRIC
-            timingLabel.visibility = if (isEv) View.GONE else View.VISIBLE
-            timingGrid.visibility = if (isEv) View.GONE else View.VISIBLE
-            if (isEv) selectedTiming = TimingType.NONE
-            else if (selectedTiming == TimingType.NONE) selectedTiming = TimingType.CHAIN
-            timingButtons.forEach { (tt, tv) -> styleChip(tv, tt == selectedTiming) }
-        }
-
-        container.addView(fieldLabel(activity, p, "Τύπος καυσίμου"))
-        container.addView(buildChipGrid(activity, FuelType.values().toList(), columns = 3) { ft ->
-            val tv = TextView(activity).apply {
-                text = ft.shortLabel
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                gravity = Gravity.CENTER
-                maxLines = 1
-                isClickable = true
-                isFocusable = true
-                setPadding(UiTheme.dp(activity, 6), UiTheme.dp(activity, 8), UiTheme.dp(activity, 6), UiTheme.dp(activity, 8))
-                setOnClickListener {
-                    selectedFuel = ft
-                    refreshFT()
+                val fuelChips = mutableMapOf<FuelType, TextView>()
+                val timingLabel = fieldLabel(activity, p, "Χρονισμός κινητήρα")
+                val timingChips = mutableMapOf<TimingType, TextView>()
+                lateinit var timingGrid: LinearLayout
+                fun refreshFT() {
+                    fuelChips.forEach { (ft, tv) -> styleChip(activity, p, tv, ft == selectedFuel) }
+                    val isEv = selectedFuel == FuelType.ELECTRIC
+                    timingLabel.visibility = if (isEv) View.GONE else View.VISIBLE
+                    timingGrid.visibility = if (isEv) View.GONE else View.VISIBLE
+                    if (isEv) selectedTiming = TimingType.NONE
+                    else if (selectedTiming == TimingType.NONE) selectedTiming = TimingType.CHAIN
+                    timingChips.forEach { (tt, tv) -> styleChip(activity, p, tv, tt == selectedTiming) }
                 }
-            }
-            fuelButtons[ft] = tv
-            tv
-        })
-        timingGrid = buildChipGrid(activity, listOf(TimingType.CHAIN, TimingType.BELT), columns = 2) { tt ->
-            val tv = TextView(activity).apply {
-                text = tt.label
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                gravity = Gravity.CENTER
-                maxLines = 1
-                isClickable = true
-                isFocusable = true
-                setPadding(UiTheme.dp(activity, 6), UiTheme.dp(activity, 8), UiTheme.dp(activity, 6), UiTheme.dp(activity, 8))
-                setOnClickListener {
-                    selectedTiming = tt
-                    refreshFT()
+
+                body.addView(fieldLabel(activity, p, "Τύπος καυσίμου"))
+                body.addView(buildChipGrid(activity, FuelType.values().toList(), columns = 3) { ft ->
+                    makeSelectableChip(activity, p, ft.shortLabel, ft == selectedFuel) {
+                        selectedFuel = ft
+                        refreshFT()
+                    }.also { fuelChips[ft] = it }
+                })
+                timingGrid = buildChipGrid(activity, listOf(TimingType.CHAIN, TimingType.BELT), columns = 2) { tt ->
+                    makeSelectableChip(activity, p, tt.label, tt == selectedTiming) {
+                        selectedTiming = tt
+                        refreshFT()
+                    }.also { timingChips[tt] = it }
                 }
-            }
-            timingButtons[tt] = tv
-            tv
-        }
-        container.addView(timingLabel)
-        container.addView(timingGrid)
-        refreshFT()
+                body.addView(timingLabel)
+                body.addView(timingGrid)
+                refreshFT()
 
-        container.addView(fieldLabel(activity, p, "Κινητήρας"))
-        container.addView(engineInput)
-        container.addView(fieldLabel(activity, p, "Προδιαγραφή λαδιών"))
-        container.addView(oilSpecInput)
-        container.addView(fieldLabel(activity, p, "Αριθμός κυκλοφορίας (προαιρετικό)"))
-        container.addView(plateInput)
-        container.addView(fieldLabel(activity, p, "VIN / Πλαίσιο (προαιρετικό)"))
-        container.addView(vinInput)
-        container.addView(fieldLabel(activity, p, "Σημειώσεις (προαιρετικό)"))
-        container.addView(notesInput)
-
-        val scroll = ScrollView(activity).apply { addView(container) }
-        val dialog = UiTheme.dialogBuilder(activity, p)
-            .setTitle("Επεξεργασία οχήματος")
-            .setView(scroll)
-            .setPositiveButton("Αποθήκευση", null)
-            .setNegativeButton("Ακύρωση", null)
-            .create()
-        dialog.show()
-
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val make = makeInput.text?.toString()?.trim().orEmpty()
-            val model = modelInput.text?.toString()?.trim().orEmpty()
-            val name = displayNameInput.text?.toString()?.trim()
-                ?.ifBlank { listOf(make, model).filter { it.isNotEmpty() }.joinToString(" ") }
-                ?.ifBlank { VehicleProfile.DEFAULT_DISPLAY_NAME }
-                ?: VehicleProfile.DEFAULT_DISPLAY_NAME
-            val spec = listOf(make, model).filter { it.isNotEmpty() }.joinToString(" ")
-            val profile = VehicleProfile(
-                displayName = name,
-                make = make,
-                model = model,
-                modelSpec = spec,
-                year = yearInput.text?.toString()?.trim().orEmpty(),
-                engine = engineInput.text?.toString()?.trim().orEmpty(),
-                fuelType = selectedFuel,
-                timingType = selectedTiming,
-                fuel = selectedFuel.label,
-                oilSpec = oilSpecInput.text?.toString()?.trim().orEmpty(),
-                licensePlate = plateInput.text?.toString()?.trim().orEmpty(),
-                vin = vinInput.text?.toString()?.trim().orEmpty(),
-                notes = notesInput.text?.toString()?.trim().orEmpty()
-            )
-            prefs.applyVehicleSetup(profile, applyRecommendedSchedule = false)
-            onChanged()
-            dialog.dismiss()
-        }
-    }
-
-    private fun <T> buildChipGrid(
-        activity: Activity,
-        items: List<T>,
-        columns: Int,
-        buildView: (T) -> View
-    ): LinearLayout {
-        val grid = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = UiTheme.dp(activity, 4)
-            }
-        }
-        items.chunked(columns).forEach { chunk ->
-            val row = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = UiTheme.dp(activity, 6)
-                }
-            }
-            chunk.forEachIndexed { idx, item ->
-                val v = buildView(item)
-                v.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (idx < columns - 1) marginEnd = UiTheme.dp(activity, 6)
-                }
-                row.addView(v)
-            }
-            repeat(columns - chunk.size) {
-                row.addView(View(activity).apply {
-                    layoutParams = LinearLayout.LayoutParams(0, 0, 1f)
+                body.addView(fieldLabel(activity, p, "Κινητήρας"))
+                body.addView(engineInput)
+                body.addView(fieldLabel(activity, p, "Προδιαγραφή λαδιών"))
+                body.addView(TactileControls.createChipStrip(activity, p, OIL_GRADE_CHIPS) { idx ->
+                    oilSpecInput.setText(OIL_GRADE_CHIPS[idx])
+                }.apply { layoutParams = bottomMarginLp(activity, 8) })
+                body.addView(oilSpecInput)
+                body.addView(fieldLabel(activity, p, "Πινακίδα (προαιρετικό)"))
+                body.addView(plateInput)
+                body.addView(fieldLabel(activity, p, "VIN / Πλαίσιο (προαιρετικό)"))
+                body.addView(vinInput)
+                body.addView(fieldLabel(activity, p, "Σημειώσεις"))
+                body.addView(notesInput)
+            },
+            footerBuilder = { footer, handle ->
+                footer.addView(UiTheme.createButton(activity, p, "Ακύρωση").apply {
+                    layoutParams = footerBtnLp(activity, marginEndDp = 8)
+                    setOnClickListener { handle.dismiss() }
+                })
+                footer.addView(UiTheme.createButton(activity, p, "Αποθήκευση", primary = true).apply {
+                    layoutParams = footerBtnLp(activity)
+                    setOnClickListener {
+                        val make = makeInput.text?.toString()?.trim().orEmpty()
+                        val model = modelInput.text?.toString()?.trim().orEmpty()
+                        val name = displayNameInput.text?.toString()?.trim()
+                            ?.ifBlank { listOf(make, model).filter { it.isNotEmpty() }.joinToString(" ") }
+                            ?.ifBlank { VehicleProfile.DEFAULT_DISPLAY_NAME }
+                            ?: VehicleProfile.DEFAULT_DISPLAY_NAME
+                        val spec = listOf(make, model).filter { it.isNotEmpty() }.joinToString(" ")
+                        val profile = VehicleProfile(
+                            displayName = name,
+                            make = make,
+                            model = model,
+                            modelSpec = spec,
+                            year = years[yearWheel.getValue()],
+                            engine = engineInput.text?.toString()?.trim().orEmpty(),
+                            fuelType = selectedFuel,
+                            timingType = selectedTiming,
+                            fuel = selectedFuel.label,
+                            oilSpec = oilSpecInput.text?.toString()?.trim().orEmpty(),
+                            licensePlate = plateInput.text?.toString()?.trim().orEmpty(),
+                            vin = vinInput.text?.toString()?.trim().orEmpty(),
+                            notes = notesInput.text?.toString()?.trim().orEmpty()
+                        )
+                        prefs.applyVehicleSetup(profile, applyRecommendedSchedule = false)
+                        AppMotion.confirmHaptic(this)
+                        handle.dismiss()
+                        onChanged()
+                    }
                 })
             }
-            grid.addView(row)
-        }
-        return grid
+        )
     }
 
     fun showAppearanceDialog(
         activity: Activity,
         p: ThemePalette,
         prefs: PrefsRepository,
+        anchor: View? = null,
         onApplied: () -> Unit
     ) {
         var draft = prefs.getAppAppearance()
         val systemIsDark = (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
-        val carName = prefs.getVehicleProfile().displayName
+        val carName = prefs.getVehicleProfile().resolvedDisplayName()
 
-        val container = dialogVerticalContainer(activity)
-
-        // Live preview card
-        val previewOuter = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = UiTheme.dp(activity, 12)
-            setPadding(pad, pad, pad, pad)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = UiTheme.dp(activity, 8)
-            }
-        }
-        val previewHeader = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = UiTheme.dp(activity, 8)
-            }
-        }
-        val previewTitle = TextView(activity).apply {
-            text = carName
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.DEFAULT_BOLD
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val previewBadge = TextView(activity).apply {
-            text = "Αναμονή"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(UiTheme.dp(activity, 8), UiTheme.dp(activity, 3), UiTheme.dp(activity, 8), UiTheme.dp(activity, 3))
-        }
-        previewHeader.addView(previewTitle)
-        previewHeader.addView(previewBadge)
-
-        val previewCard = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = UiTheme.dp(activity, 10)
-            setPadding(pad, pad, pad, pad)
-        }
-        val previewOdoRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val previewOdoBox = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(UiTheme.dp(activity, 10), UiTheme.dp(activity, 6), UiTheme.dp(activity, 10), UiTheme.dp(activity, 6))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = UiTheme.dp(activity, 8)
-            }
-        }
-        val previewOdoText = TextView(activity).apply {
-            text = MaintenanceEvaluator.formatKmWhole(prefs.getOdometerKm())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+        val hexInput = TactileControls.createStyledInput(activity, p, "#EB0A1E", draft.customAccentHex.orEmpty()).apply {
             typeface = Typeface.MONOSPACE
         }
-        previewOdoBox.addView(previewOdoText)
 
-        val previewBtn = TextView(activity).apply {
-            text = "Επιλογή"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setPadding(UiTheme.dp(activity, 12), UiTheme.dp(activity, 7), UiTheme.dp(activity, 12), UiTheme.dp(activity, 7))
-        }
-        previewOdoRow.addView(previewOdoBox)
-        previewOdoRow.addView(previewBtn)
-        previewCard.addView(previewOdoRow)
-
-        val previewMeta = TextView(activity).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            setPadding(0, UiTheme.dp(activity, 6), 0, 0)
-        }
-        previewOuter.addView(previewHeader)
-        previewOuter.addView(previewCard)
-        previewOuter.addView(previewMeta)
-        container.addView(previewOuter)
-
-        // Theme mode buttons
-        container.addView(fieldLabel(activity, p, "Θέμα εμφάνισης"))
-        val modeRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = UiTheme.dp(activity, 4)
-            }
-        }
-        val modeButtons = mutableMapOf<ThemeModePref, TextView>()
-        val modes = ThemeModePref.values()
-        modes.forEachIndexed { idx, mode ->
-            val btn = TextView(activity).apply {
-                text = mode.label
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                isClickable = true
-                isFocusable = true
-                setPadding(UiTheme.dp(activity, 6), UiTheme.dp(activity, 9), UiTheme.dp(activity, 6), UiTheme.dp(activity, 9))
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (idx < modes.lastIndex) marginEnd = UiTheme.dp(activity, 6)
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = "Εμφάνιση & Θέμα",
+            mode = SheetMode.BOTTOM_SHEET,
+            anchor = anchor,
+            contentBuilder = { body, _ ->
+                // Live preview
+                val previewOuter = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    val pad = UiTheme.dp(activity, 12)
+                    setPadding(pad, pad, pad, pad)
+                    layoutParams = bottomMarginLp(activity, 10)
                 }
-            }
-            modeButtons[mode] = btn
-            modeRow.addView(btn)
-        }
-        container.addView(modeRow)
-
-        // Surface style buttons
-        container.addView(fieldLabel(activity, p, "Στυλ επιφανειών"))
-        val surfaceRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = UiTheme.dp(activity, 4)
-            }
-        }
-        val surfaceButtons = mutableMapOf<SurfaceStylePref, TextView>()
-        val surfaces = SurfaceStylePref.values()
-        surfaces.forEachIndexed { idx, surface ->
-            val btn = TextView(activity).apply {
-                text = surface.label
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                isClickable = true
-                isFocusable = true
-                setPadding(UiTheme.dp(activity, 6), UiTheme.dp(activity, 9), UiTheme.dp(activity, 6), UiTheme.dp(activity, 9))
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (idx < surfaces.lastIndex) marginEnd = UiTheme.dp(activity, 6)
+                val previewHeader = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = bottomMarginLp(activity, 8)
                 }
-            }
-            surfaceButtons[surface] = btn
-            surfaceRow.addView(btn)
-        }
-        container.addView(surfaceRow)
-
-        // Odometer style selector (2x2 grid)
-        container.addView(fieldLabel(activity, p, "Στυλ οδομέτρου"))
-        val odoStyleButtons = mutableMapOf<OdometerStyle, TextView>()
-        container.addView(buildChipGrid(activity, OdometerStyle.values().toList(), columns = 2) { os ->
-            val btn = TextView(activity).apply {
-                text = os.label
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                isClickable = true
-                isFocusable = true
-                setPadding(UiTheme.dp(activity, 6), UiTheme.dp(activity, 9), UiTheme.dp(activity, 6), UiTheme.dp(activity, 9))
-            }
-            odoStyleButtons[os] = btn
-            btn
-        })
-
-        // Accent color presets (2 columns x 3 rows)
-        container.addView(fieldLabel(activity, p, "Χρώμα έμφασης"))
-        val presetContainer = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = UiTheme.dp(activity, 4)
-            }
-        }
-        val presetViews = mutableMapOf<AccentPreset, LinearLayout>()
-        val presetLabels = mutableMapOf<AccentPreset, TextView>()
-        val presets = AccentPreset.values()
-        for (rowIdx in presets.indices step 2) {
-            val row = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = UiTheme.dp(activity, 6)
+                val previewTitle = TextView(activity).apply {
+                    text = carName
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 }
-            }
-            for (col in 0..1) {
-                val itemIdx = rowIdx + col
-                if (itemIdx < presets.size) {
-                    val preset = presets[itemIdx]
+                val previewBtn = TextView(activity).apply {
+                    text = "OK"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    setPadding(UiTheme.dp(activity, 12), UiTheme.dp(activity, 5), UiTheme.dp(activity, 12), UiTheme.dp(activity, 5))
+                }
+                previewHeader.addView(previewTitle)
+                previewHeader.addView(previewBtn)
+                val previewMeta = TextView(activity).apply { setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f) }
+                previewOuter.addView(previewHeader)
+                previewOuter.addView(previewMeta)
+                body.addView(previewOuter)
+
+                val modeChips = mutableMapOf<ThemeModePref, TextView>()
+                val surfaceChips = mutableMapOf<SurfaceStylePref, TextView>()
+                val odoChips = mutableMapOf<OdometerStyle, TextView>()
+                val presetViews = mutableMapOf<AccentPreset, LinearLayout>()
+                val presetLabels = mutableMapOf<AccentPreset, TextView>()
+                val hueSlider = HueColorSliderView(activity).apply {
+                    setBorderColor(p.cardBorder)
+                    setColor(UiTheme.parseHexColor(draft.customAccentHex) ?: draft.accentPreset.colorInt)
+                }
+                val hexBox = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    visibility = if (draft.customAccentHex != null) View.VISIBLE else View.GONE
+                    layoutParams = topMarginLp(activity, 8)
+                }
+                hexBox.addView(hexInput)
+
+                val hexGuard = booleanArrayOf(false)
+                fun refreshPreview() {
+                    val pp = UiTheme.resolvePalette(systemIsDark, draft)
+                    previewOuter.background = UiTheme.roundedRect(activity, pp.cardBg, 12, pp.cardBorder, 1)
+                    previewTitle.setTextColor(pp.textPrimary)
+                    previewBtn.background = UiTheme.roundedRect(activity, pp.accent, 8)
+                    previewBtn.setTextColor(pp.accentText)
+                    previewMeta.text = "${draft.themeMode.label} • ${draft.surfaceStyle.label} • ${draft.odometerStyle.label} • ${UiTheme.formatHexColor(pp.accent)}"
+                    previewMeta.setTextColor(pp.textSecondary)
+
+                    modeChips.forEach { (m, tv) -> styleChip(activity, pp, tv, m == draft.themeMode) }
+                    surfaceChips.forEach { (s, tv) -> styleChip(activity, pp, tv, s == draft.surfaceStyle) }
+                    odoChips.forEach { (o, tv) -> styleChip(activity, pp, tv, o == draft.odometerStyle) }
+                    presetViews.forEach { (preset, pill) ->
+                        val sel = draft.customAccentHex == null && draft.accentPreset == preset
+                        pill.background = if (sel) {
+                            UiTheme.roundedRect(activity, p.accentSoftBg, 10, pp.accent, 2)
+                        } else {
+                            UiTheme.roundedRect(activity, p.secondaryBtnBg, 10, p.cardBorder, 1)
+                        }
+                        presetLabels[preset]?.setTextColor(p.textPrimary)
+                    }
+                }
+
+                body.addView(fieldLabel(activity, p, "Θέμα"))
+                body.addView(buildChipGrid(activity, ThemeModePref.values().toList(), columns = 3) { m ->
+                    makeSelectableChip(activity, p, m.label, m == draft.themeMode) {
+                        draft = draft.copy(themeMode = m)
+                        refreshPreview()
+                    }.also { modeChips[m] = it }
+                })
+
+                body.addView(fieldLabel(activity, p, "Επιφάνειες"))
+                body.addView(buildChipGrid(activity, SurfaceStylePref.values().toList(), columns = 3) { s ->
+                    makeSelectableChip(activity, p, s.label, s == draft.surfaceStyle) {
+                        draft = draft.copy(surfaceStyle = s)
+                        refreshPreview()
+                    }.also { surfaceChips[s] = it }
+                })
+
+                body.addView(fieldLabel(activity, p, "Στυλ οδομέτρου"))
+                body.addView(buildChipGrid(activity, OdometerStyle.values().toList(), columns = 2) { os ->
+                    makeSelectableChip(activity, p, os.label, os == draft.odometerStyle) {
+                        draft = draft.copy(odometerStyle = os)
+                        refreshPreview()
+                    }.also { odoChips[os] = it }
+                })
+
+                body.addView(fieldLabel(activity, p, "Χρώμα έμφασης"))
+                body.addView(buildChipGrid(activity, AccentPreset.values().toList(), columns = 2) { preset ->
                     val pill = LinearLayout(activity).apply {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
                         isClickable = true
                         isFocusable = true
                         setPadding(UiTheme.dp(activity, 10), UiTheme.dp(activity, 8), UiTheme.dp(activity, 10), UiTheme.dp(activity, 8))
-                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                            if (col == 0) marginEnd = UiTheme.dp(activity, 6)
+                        setOnClickListener {
+                            draft = draft.copy(accentPreset = preset, customAccentHex = null)
+                            hueSlider.setColor(preset.colorInt)
+                            hexGuard[0] = true
+                            hexInput.setText("")
+                            hexGuard[0] = false
+                            refreshPreview()
                         }
                     }
-                    val dot = View(activity).apply {
+                    pill.addView(View(activity).apply {
                         background = UiTheme.roundedRect(activity, preset.colorInt, 9)
                         layoutParams = LinearLayout.LayoutParams(UiTheme.dp(activity, 18), UiTheme.dp(activity, 18)).apply {
                             marginEnd = UiTheme.dp(activity, 8)
                         }
-                    }
+                    })
                     val label = TextView(activity).apply {
                         text = preset.label
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                         typeface = Typeface.DEFAULT_BOLD
                     }
-                    pill.addView(dot)
                     pill.addView(label)
                     presetViews[preset] = pill
                     presetLabels[preset] = label
-                    row.addView(pill)
-                } else {
-                    row.addView(View(activity).apply {
-                        layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
-                    })
+                    pill
+                })
+
+                val sliderHeader = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, UiTheme.dp(activity, 8), 0, UiTheme.dp(activity, 4))
                 }
-            }
-            presetContainer.addView(row)
-        }
-        container.addView(presetContainer)
-
-        // Custom HEX color row
-        container.addView(fieldLabel(activity, p, "Προσαρμοσμένο χρώμα HEX"))
-        val hexRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = UiTheme.dp(activity, 4)
-            }
-        }
-        val hexSwatch = View(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(UiTheme.dp(activity, 34), UiTheme.dp(activity, 34)).apply {
-                marginEnd = UiTheme.dp(activity, 10)
-            }
-        }
-        val hexInput = EditText(activity).apply {
-            hint = "#EB0A1E"
-            typeface = Typeface.MONOSPACE
-            setSingleLine(true)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val hexClearBtn = UiTheme.createButton(activity, p, "Εκκαθάριση").apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginStart = UiTheme.dp(activity, 8)
-            }
-        }
-        hexRow.addView(hexSwatch)
-        hexRow.addView(hexInput)
-        hexRow.addView(hexClearBtn)
-        container.addView(hexRow)
-
-        val hexStatusView = TextView(activity).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            setPadding(0, UiTheme.dp(activity, 3), 0, 0)
-        }
-        container.addView(hexStatusView)
-
-        val hexGuard = booleanArrayOf(true)
-
-        fun updateUiFromDraft() {
-            val previewP = UiTheme.resolvePalette(systemIsDark, draft)
-
-            previewOuter.background = UiTheme.roundedRect(activity, previewP.bg, 12, previewP.cardBorder, 1)
-            previewTitle.setTextColor(previewP.headerText)
-            previewBadge.setTextColor(previewP.textSecondary)
-            previewBadge.background = UiTheme.roundedRect(activity, previewP.secondaryBtnBg, 14)
-            previewCard.background = UiTheme.roundedRect(activity, previewP.cardBg, 10, previewP.cardBorder, 1)
-            previewOdoBox.background = UiTheme.roundedRect(activity, previewP.odoPanelBg, 8, previewP.odoPanelBorder, 1)
-            previewOdoText.setTextColor(previewP.odoPanelText)
-            previewBtn.background = UiTheme.roundedRect(activity, previewP.accent, 8)
-            previewBtn.setTextColor(previewP.accentText)
-            previewMeta.text = "Προεπισκόπηση: ${draft.themeMode.label} • ${draft.surfaceStyle.label} • ${UiTheme.formatHexColor(previewP.accent)}"
-            previewMeta.setTextColor(previewP.textSecondary)
-
-            modeButtons.forEach { (mode, btn) ->
-                val selected = mode == draft.themeMode
-                btn.background = if (selected) {
-                    UiTheme.roundedRect(activity, previewP.accent, 10)
-                } else {
-                    UiTheme.roundedRect(activity, p.secondaryBtnBg, 10, p.cardBorder, 1)
-                }
-                btn.setTextColor(if (selected) previewP.accentText else p.secondaryBtnText)
-            }
-
-            surfaceButtons.forEach { (surface, btn) ->
-                val selected = surface == draft.surfaceStyle
-                btn.background = if (selected) {
-                    UiTheme.roundedRect(activity, previewP.accent, 10)
-                } else {
-                    UiTheme.roundedRect(activity, p.secondaryBtnBg, 10, p.cardBorder, 1)
-                }
-                btn.setTextColor(if (selected) previewP.accentText else p.secondaryBtnText)
-            }
-
-            odoStyleButtons.forEach { (os, btn) ->
-                val selected = os == draft.odometerStyle
-                btn.background = if (selected) {
-                    UiTheme.roundedRect(activity, previewP.accent, 10)
-                } else {
-                    UiTheme.roundedRect(activity, p.secondaryBtnBg, 10, p.cardBorder, 1)
-                }
-                btn.setTextColor(if (selected) previewP.accentText else p.secondaryBtnText)
-            }
-
-            presetViews.forEach { (preset, pill) ->
-                val selected = draft.customAccentHex == null && draft.accentPreset == preset
-                pill.background = if (selected) {
-                    UiTheme.roundedRect(activity, p.accentSoftBg, 10, previewP.accent, 2)
-                } else {
-                    UiTheme.roundedRect(activity, p.secondaryBtnBg, 10, p.cardBorder, 1)
-                }
-                presetLabels[preset]?.setTextColor(p.textPrimary)
-            }
-
-            val parsedCustom = UiTheme.parseHexColor(hexInput.text?.toString())
-            val rawHexText = hexInput.text?.toString()?.trim().orEmpty()
-            hexSwatch.background = UiTheme.roundedRect(
-                activity,
-                parsedCustom ?: previewP.accent,
-                17,
-                p.cardBorder,
-                2
-            )
-            when {
-                rawHexText.isEmpty() -> {
-                    hexStatusView.text = "Προαιρετικά γράψτε δικό σας #RRGGBB κωδικό."
-                    hexStatusView.setTextColor(p.textSecondary)
-                }
-                parsedCustom == null -> {
-                    hexStatusView.text = "Μη έγκυρο HEX • χρειάζονται 6 ψηφία (π.χ. #0072CE)."
-                    hexStatusView.setTextColor(p.overdueColor)
-                }
-                else -> {
-                    hexStatusView.text = "Ενεργό χρώμα: ${UiTheme.formatHexColor(parsedCustom)}"
-                    hexStatusView.setTextColor(p.okColor)
-                }
-            }
-        }
-
-        modeButtons.forEach { (mode, btn) ->
-            btn.setOnClickListener {
-                draft = draft.copy(themeMode = mode)
-                updateUiFromDraft()
-            }
-        }
-        surfaceButtons.forEach { (surface, btn) ->
-            btn.setOnClickListener {
-                draft = draft.copy(surfaceStyle = surface)
-                updateUiFromDraft()
-            }
-        }
-        odoStyleButtons.forEach { (os, btn) ->
-            btn.setOnClickListener {
-                draft = draft.copy(odometerStyle = os)
-                updateUiFromDraft()
-            }
-        }
-        presetViews.forEach { (preset, pill) ->
-            pill.setOnClickListener {
-                draft = draft.copy(accentPreset = preset, customAccentHex = null)
-                hexGuard[0] = true
-                hexInput.setText("")
-                hexGuard[0] = false
-                updateUiFromDraft()
-            }
-        }
-        hexClearBtn.setOnClickListener {
-            draft = draft.copy(customAccentHex = null)
-            hexGuard[0] = true
-            hexInput.setText("")
-            hexGuard[0] = false
-            updateUiFromDraft()
-        }
-
-        hexInput.setText(draft.customAccentHex ?: "")
-        hexGuard[0] = false
-
-        hexInput.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) {
-                if (hexGuard[0]) return
-                val raw = s?.toString()?.trim().orEmpty()
-                if (raw.isEmpty()) {
-                    draft = draft.copy(customAccentHex = null)
-                } else {
-                    val parsed = UiTheme.parseHexColor(raw)
-                    if (parsed != null) {
-                        draft = draft.copy(customAccentHex = UiTheme.formatHexColor(parsed))
+                sliderHeader.addView(TextView(activity).apply {
+                    text = "Απόχρωση (σύρετε)"
+                    setTextColor(p.textSecondary)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                sliderHeader.addView(TextView(activity).apply {
+                    text = "⌨ HEX"
+                    setTextColor(p.textSecondary)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    isClickable = true
+                    isFocusable = true
+                    background = UiTheme.rippleBg(activity, p.secondaryBtnBg, 8, p.cardBorder)
+                    setPadding(UiTheme.dp(activity, 8), UiTheme.dp(activity, 4), UiTheme.dp(activity, 8), UiTheme.dp(activity, 4))
+                    setOnClickListener {
+                        hexBox.visibility = if (hexBox.visibility == View.VISIBLE) View.GONE else View.VISIBLE
                     }
+                })
+                body.addView(sliderHeader)
+
+                hueSlider.onColorChanged = { colorInt ->
+                    val hex = UiTheme.formatHexColor(colorInt)
+                    draft = draft.copy(customAccentHex = hex)
+                    hexGuard[0] = true
+                    hexInput.setText(hex)
+                    hexGuard[0] = false
+                    refreshPreview()
                 }
-                updateUiFromDraft()
+                body.addView(hueSlider)
+                body.addView(hexBox)
+
+                hexInput.addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                    override fun afterTextChanged(s: Editable?) {
+                        if (hexGuard[0]) return
+                        val raw = s?.toString()?.trim().orEmpty()
+                        if (raw.isEmpty()) {
+                            draft = draft.copy(customAccentHex = null)
+                        } else {
+                            UiTheme.parseHexColor(raw)?.let { c ->
+                                draft = draft.copy(customAccentHex = UiTheme.formatHexColor(c))
+                                hueSlider.setColor(c)
+                            }
+                        }
+                        refreshPreview()
+                    }
+                })
+
+                refreshPreview()
+            },
+            footerBuilder = { footer, handle ->
+                footer.addView(UiTheme.createButton(activity, p, "Ακύρωση").apply {
+                    layoutParams = footerBtnLp(activity, marginEndDp = 8)
+                    setOnClickListener { handle.dismiss() }
+                })
+                footer.addView(UiTheme.createButton(activity, p, "Εφαρμογή", primary = true).apply {
+                    layoutParams = footerBtnLp(activity)
+                    setOnClickListener {
+                        prefs.saveAppAppearance(draft)
+                        AppMotion.confirmHaptic(this)
+                        handle.dismiss()
+                        onApplied()
+                    }
+                })
             }
-        })
-
-        updateUiFromDraft()
-
-        val scroll = ScrollView(activity).apply { addView(container) }
-        val dialog = UiTheme.dialogBuilder(activity, p)
-            .setTitle("Εμφάνιση & Θέμα")
-            .setView(scroll)
-            .setPositiveButton("Εφαρμογή", null)
-            .setNeutralButton("Προεπιλογή", null)
-            .setNegativeButton("Ακύρωση", null)
-            .create()
-        dialog.show()
-
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-            draft = AppAppearance()
-            hexGuard[0] = true
-            hexInput.setText("")
-            hexGuard[0] = false
-            updateUiFromDraft()
-        }
-
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val rawHex = hexInput.text?.toString()?.trim().orEmpty()
-            val finalAppearance = if (rawHex.isNotEmpty()) {
-                val parsed = UiTheme.parseHexColor(rawHex)
-                if (parsed == null) {
-                    Toast.makeText(activity, "Εισάγετε έγκυρο χρώμα HEX (π.χ. #EB0A1E).", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-                draft.copy(customAccentHex = UiTheme.formatHexColor(parsed))
-            } else {
-                draft.copy(customAccentHex = null)
-            }
-            prefs.saveAppAppearance(finalAppearance)
-            dialog.dismiss()
-            onApplied()
-        }
+        )
     }
 
     fun showNewTireSetDialog(
         activity: Activity,
         p: ThemePalette,
         prefs: PrefsRepository,
+        anchor: View? = null,
         onChanged: () -> Unit
     ) {
         val odo = prefs.getOdometerKm().roundToLong().toDouble()
         val today = LocalDate.now().toEpochDay()
-        val container = dialogVerticalContainer(activity)
+        val recentWorkshops = recentWorkshopsFromLog(prefs)
+        val brandInput = TactileControls.createStyledInput(activity, p, "π.χ. Michelin 175/65 R14")
+        val workshopInput = TactileControls.createStyledInput(activity, p, "Συνεργείο / Βουλκανιζατέρ")
+        lateinit var costRuler: TactileControls.RulerFieldController
 
-        val summary = TextView(activity).apply {
-            text = "Καταχώρηση στα ${MaintenanceEvaluator.formatKmWhole(odo)} • ${MaintenanceEvaluator.formatDate(today)}"
-            setTextColor(p.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setPadding(0, 0, 0, UiTheme.dp(activity, 8))
-        }
-        val brandInput = EditText(activity).apply {
-            hint = "π.χ. Michelin 175/65 R14"
-        }
-        val costInput = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            hint = "Κόστος σε € (προαιρετικό)"
-        }
-        val workshopInput = EditText(activity).apply {
-            hint = "Συνεργείο / Βουλκανιζατέρ (προαιρετικό)"
-        }
-
-        container.addView(summary)
-        container.addView(fieldLabel(activity, p, "Μάρκα / διάσταση (προαιρετικό)"))
-        container.addView(brandInput)
-        container.addView(fieldLabel(activity, p, "Κόστος (€)"))
-        container.addView(costInput)
-        container.addView(fieldLabel(activity, p, "Συνεργείο / Βουλκανιζατέρ"))
-        container.addView(workshopInput)
-
-        val scroll = ScrollView(activity).apply { addView(container) }
-        UiTheme.dialogBuilder(activity, p)
-            .setTitle("Νέο σετ ελαστικών")
-            .setView(scroll)
-            .setPositiveButton("Καταχώρηση") { _, _ ->
-                val curr = prefs.getTireBatteryState()
-                val brand = brandInput.text?.toString()?.trim().orEmpty()
-                val cost = parseOptionalDecimal(costInput.text?.toString())
-                val workshop = workshopInput.text?.toString()?.trim().orEmpty()
-
-                prefs.saveTireBatteryState(
-                    curr.copy(
-                        tireInstallKm = odo,
-                        tireInstallEpochDay = today,
-                        tireLastRotationKm = odo,
-                        tireNote = brand,
-                        tireNotifiedCycleKey = null,
-                        tireReplaceNotifiedSoonKey = null,
-                        tireReplaceNotifiedOverdueKey = null
-                    )
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = "Νέο σετ ελαστικών",
+            subtitle = "${MaintenanceEvaluator.formatKmWhole(odo)} • ${MaintenanceEvaluator.formatDate(today)}",
+            mode = SheetMode.BOTTOM_SHEET,
+            anchor = anchor,
+            contentBuilder = { body, _ ->
+                costRuler = TactileControls.createRulerField(
+                    activity, p, "Κόστος (€) — προαιρετικό",
+                    min = 0, max = 1500, step = 10, majorEvery = 10,
+                    initial = 0,
+                    formatReadout = { if (it == 0) "Χωρίς κόστος" else "$it €" },
+                    formatTick = { "${it}€" },
+                    presets = listOf(0, 220, 300, 400, 500, 700),
+                    presetFormatter = { if (it == 0) "0 €" else "$it €" },
+                    allowDecimalExact = true
                 )
-                prefs.upsertServiceLog(
-                    ServiceLogEntry(
-                        id = UUID.randomUUID().toString(),
-                        epochDay = today,
-                        odometerKm = odo,
-                        title = "Αλλαγή ελαστικών (νέο σετ)",
-                        costEur = cost,
-                        workshop = workshop,
-                        note = brand
-                    )
-                )
-                MaintenanceChecker.checkAndNotify(activity, today)
-                Toast.makeText(activity, "Καταχωρήθηκε νέο σετ ελαστικών.", Toast.LENGTH_SHORT).show()
-                onChanged()
+                body.addView(costRuler.view)
+                body.addView(fieldLabel(activity, p, "Μάρκα / διάσταση (προαιρετικό)"))
+                body.addView(brandInput)
+                body.addView(fieldLabel(activity, p, "Συνεργείο / Βουλκανιζατέρ"))
+                if (recentWorkshops.isNotEmpty()) {
+                    body.addView(TactileControls.createChipStrip(activity, p, recentWorkshops) { idx ->
+                        workshopInput.setText(recentWorkshops[idx])
+                    }.apply { layoutParams = bottomMarginLp(activity, 8) })
+                }
+                body.addView(workshopInput)
+            },
+            footerBuilder = { footer, handle ->
+                footer.addView(UiTheme.createButton(activity, p, "Ακύρωση").apply {
+                    layoutParams = footerBtnLp(activity, marginEndDp = 8)
+                    setOnClickListener { handle.dismiss() }
+                })
+                footer.addView(UiTheme.createButton(activity, p, "Καταχώρηση", primary = true).apply {
+                    layoutParams = footerBtnLp(activity)
+                    setOnClickListener {
+                        val prev = prefs.getTireBatteryState()
+                        val brand = brandInput.text?.toString()?.trim().orEmpty()
+                        val cost = costRuler.getOptionalExactDouble()?.takeIf { it > 0.0 }
+                        val logId = UUID.randomUUID().toString()
+                        prefs.saveTireBatteryState(
+                            prev.copy(
+                                tireInstallKm = odo,
+                                tireInstallEpochDay = today,
+                                tireLastRotationKm = odo,
+                                tireNote = brand,
+                                tireNotifiedCycleKey = null,
+                                tireReplaceNotifiedSoonKey = null,
+                                tireReplaceNotifiedOverdueKey = null
+                            )
+                        )
+                        prefs.upsertServiceLog(
+                            ServiceLogEntry(
+                                id = logId, epochDay = today, odometerKm = odo,
+                                title = "Αλλαγή ελαστικών (νέο σετ)", costEur = cost,
+                                workshop = workshopInput.text?.toString()?.trim().orEmpty(), note = brand
+                            )
+                        )
+                        AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext, today) }
+                        AppMotion.confirmHaptic(this)
+                        handle.dismiss()
+                        onChanged()
+                        AppSnackbar.show(activity, p, "Καταχωρήθηκε νέο σετ ελαστικών", "Αναίρεση") {
+                            prefs.saveTireBatteryState(prev)
+                            prefs.deleteServiceLog(logId)
+                            onChanged()
+                        }
+                    }
+                })
             }
-            .setNegativeButton("Ακύρωση", null)
-            .show()
+        )
     }
 
     fun showBatterySettingsDialog(
         activity: Activity,
         p: ThemePalette,
         prefs: PrefsRepository,
+        anchor: View? = null,
         onChanged: () -> Unit
     ) {
         val state = prefs.getTireBatteryState()
-        val container = dialogVerticalContainer(activity)
-
         var batteryDate: Long? = state.batteryInstallEpochDay
-        val batDateRow = datePickerRow(activity, p, batteryDate) { picked -> batteryDate = picked }
-        val batteryNoteInput = EditText(activity).apply {
-            hint = "π.χ. Varta Blue 45Ah"
-            setText(state.batteryNote)
-        }
+        val noteInput = TactileControls.createStyledInput(activity, p, "π.χ. Varta Blue 45Ah", state.batteryNote)
 
-        container.addView(fieldLabel(activity, p, "Ημερομηνία αλλαγής μπαταρίας"))
-        container.addView(batDateRow)
-        container.addView(fieldLabel(activity, p, "Μάρκα / Ah μπαταρίας (προαιρετικό)"))
-        container.addView(batteryNoteInput)
-
-        val scroll = ScrollView(activity).apply { addView(container) }
-        val dialog = UiTheme.dialogBuilder(activity, p)
-            .setTitle("Ρυθμίσεις Μπαταρίας 12V")
-            .setView(scroll)
-            .setPositiveButton("Αποθήκευση", null)
-            .setNegativeButton("Ακύρωση", null)
-            .create()
-        dialog.show()
-
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val latest = prefs.getTireBatteryState()
-            prefs.saveTireBatteryState(
-                latest.copy(
-                    batteryInstallEpochDay = batteryDate,
-                    batteryNote = batteryNoteInput.text?.toString()?.trim().orEmpty(),
-                    batteryNotifiedCycleKey = null
-                )
-            )
-            MaintenanceChecker.checkAndNotify(activity)
-            onChanged()
-            dialog.dismiss()
-        }
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = "Ρυθμίσεις Μπαταρίας 12V",
+            mode = SheetMode.CONTAINER_EXPAND,
+            anchor = anchor,
+            contentBuilder = { body, _ ->
+                body.addView(fieldLabel(activity, p, "Ημερομηνία τοποθέτησης"))
+                body.addView(datePickerRow(activity, p, batteryDate) { batteryDate = it })
+                body.addView(fieldLabel(activity, p, "Μάρκα / Ah (προαιρετικό)"))
+                body.addView(noteInput)
+            },
+            footerBuilder = { footer, handle ->
+                footer.addView(UiTheme.createButton(activity, p, "Ακύρωση").apply {
+                    layoutParams = footerBtnLp(activity, marginEndDp = 8)
+                    setOnClickListener { handle.dismiss() }
+                })
+                footer.addView(UiTheme.createButton(activity, p, "Αποθήκευση", primary = true).apply {
+                    layoutParams = footerBtnLp(activity)
+                    setOnClickListener {
+                        val latest = prefs.getTireBatteryState()
+                        prefs.saveTireBatteryState(
+                            latest.copy(
+                                batteryInstallEpochDay = batteryDate,
+                                batteryNote = noteInput.text?.toString()?.trim().orEmpty(),
+                                batteryNotifiedCycleKey = null
+                            )
+                        )
+                        AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
+                        AppMotion.confirmHaptic(this)
+                        handle.dismiss()
+                        onChanged()
+                    }
+                })
+            }
+        )
     }
 
     fun showDocumentEditorDialog(
@@ -1955,99 +1741,94 @@ object AppDialogs {
         p: ThemePalette,
         prefs: PrefsRepository,
         existing: CarDocument?,
+        anchor: View? = null,
         onChanged: () -> Unit
     ) {
-        val container = dialogVerticalContainer(activity)
-        val nameInput = EditText(activity).apply {
-            hint = "Όνομα εγγράφου (π.χ. ΚΤΕΟ)"
-            setText(existing?.name ?: "")
-        }
-
+        val nameInput = TactileControls.createStyledInput(activity, p, "Όνομα εγγράφου (π.χ. ΚΤΕΟ)", existing?.name.orEmpty())
+        val noteInput = TactileControls.createStyledInput(activity, p, "Σημείωση (προαιρετικό)", existing?.note.orEmpty())
         var expiryDate: Long? = existing?.expiryEpochDay
-        val dateRow = datePickerRow(activity, p, expiryDate) { picked -> expiryDate = picked }
+        var useRenewal = existing?.renewalMonths != null
 
-        val renewalMonthsInput = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "Ανανέωση κάθε μήνες (π.χ. 12 ή 24)"
-            setText(existing?.renewalMonths?.toString() ?: "")
-        }
-        val leadDaysInput = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "Ειδοποίηση ημέρες πριν (π.χ. 30)"
-            setText((existing?.leadDays ?: 30).toString())
-        }
-        val noteInput = EditText(activity).apply {
-            hint = "Σημείωση (προαιρετικό)"
-            setText(existing?.note ?: "")
-        }
+        lateinit var renewalStepper: TactileControls.StepperController<Int>
+        lateinit var leadDaysStepper: TactileControls.StepperController<Int>
 
-        container.addView(fieldLabel(activity, p, "Όνομα"))
-        container.addView(nameInput)
-        container.addView(fieldLabel(activity, p, "Ημερομηνία λήξης"))
-        container.addView(dateRow)
-        container.addView(fieldLabel(activity, p, "Διάρκεια ανανέωσης σε μήνες (προαιρετικό)"))
-        container.addView(renewalMonthsInput)
-        container.addView(fieldLabel(activity, p, "Ειδοποίηση ημέρες πριν τη λήξη"))
-        container.addView(leadDaysInput)
-        container.addView(fieldLabel(activity, p, "Σημείωση"))
-        container.addView(noteInput)
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = if (existing == null) "Νέο έγγραφο" else "Επεξεργασία εγγράφου",
+            mode = SheetMode.BOTTOM_SHEET,
+            anchor = anchor,
+            contentBuilder = { body, _ ->
+                body.addView(fieldLabel(activity, p, "Όνομα"))
+                body.addView(nameInput)
+                body.addView(fieldLabel(activity, p, "Ημερομηνία λήξης"))
+                body.addView(datePickerRow(activity, p, expiryDate) { expiryDate = it })
 
-        val scroll = ScrollView(activity).apply { addView(container) }
-        val builder = UiTheme.dialogBuilder(activity, p)
-            .setTitle(if (existing == null) "Νέο έγγραφο" else "Επεξεργασία εγγράφου")
-            .setView(scroll)
-            .setPositiveButton("Αποθήκευση", null)
-            .setNegativeButton("Ακύρωση", null)
+                val renBox = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    visibility = if (useRenewal) View.VISIBLE else View.GONE
+                }
+                renewalStepper = TactileControls.createIntStepper(
+                    activity, p, "Διάρκεια ανανέωσης",
+                    min = 1, max = 120, step = 1,
+                    initial = (existing?.renewalMonths ?: 12).coerceIn(1, 120),
+                    formatValue = { m -> if (m == 1) "1 μήνα" else "$m μήνες" },
+                    presets = listOf(6, 12, 24, 60, 120),
+                    presetFormatter = { m -> if (m == 120) "10 έτη" else "$m μ." }
+                )
+                renBox.addView(renewalStepper.view)
+                body.addView(makeSwitchRow(activity, p, "Διάρκεια ανανέωσης (μήνες)", useRenewal) {
+                    useRenewal = it
+                    renBox.visibility = if (it) View.VISIBLE else View.GONE
+                })
+                body.addView(renBox)
 
-        if (existing != null) {
-            builder.setNeutralButton("Διαγραφή") { _, _ ->
-                UiTheme.dialogBuilder(activity, p)
-                    .setTitle("Διαγραφή")
-                    .setMessage("Να διαγραφεί το «${existing.name}»;")
-                    .setPositiveButton("Διαγραφή") { _, _ ->
-                        prefs.deleteDocument(existing.id)
+                leadDaysStepper = TactileControls.createIntStepper(
+                    activity, p, "Ειδοποίηση ημέρες πριν",
+                    min = 1, max = 180, step = 1,
+                    initial = (existing?.leadDays ?: 30).coerceIn(1, 180),
+                    formatValue = { d -> if (d == 1) "1 ημέρα" else "$d ημέρες" },
+                    presets = listOf(7, 15, 30, 60, 90),
+                    presetFormatter = { d -> "$d ημ." }
+                )
+                body.addView(leadDaysStepper.view)
+
+                body.addView(fieldLabel(activity, p, "Σημείωση"))
+                body.addView(noteInput)
+            },
+            footerBuilder = { footer, handle ->
+                footer.addView(UiTheme.createButton(activity, p, "Ακύρωση").apply {
+                    layoutParams = footerBtnLp(activity, marginEndDp = 8)
+                    setOnClickListener { handle.dismiss() }
+                })
+                footer.addView(UiTheme.createButton(activity, p, "Αποθήκευση", primary = true).apply {
+                    layoutParams = footerBtnLp(activity)
+                    setOnClickListener {
+                        val name = nameInput.text?.toString()?.trim().orEmpty()
+                        if (name.isEmpty()) {
+                            handle.showError("Συμπληρώστε το όνομα εγγράφου.")
+                            return@setOnClickListener
+                        }
+                        prefs.upsertDocument(
+                            CarDocument(
+                                id = existing?.id ?: UUID.randomUUID().toString(),
+                                name = name,
+                                expiryEpochDay = expiryDate,
+                                renewalMonths = if (useRenewal) renewalStepper.getValue() else null,
+                                leadDays = leadDaysStepper.getValue(),
+                                note = noteInput.text?.toString()?.trim().orEmpty(),
+                                notifiedSoonKey = null,
+                                notifiedOverdueKey = null
+                            )
+                        )
+                        AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
+                        AppMotion.confirmHaptic(this)
+                        handle.dismiss()
                         onChanged()
                     }
-                    .setNegativeButton("Ακύρωση", null)
-                    .show()
+                })
             }
-        }
-
-        val dialog = builder.create()
-        dialog.show()
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val name = nameInput.text?.toString()?.trim().orEmpty()
-            if (name.isEmpty()) {
-                Toast.makeText(activity, "Συμπληρώστε το όνομα.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val months = parseOptionalPositiveInt(renewalMonthsInput.text?.toString())
-            if (months == INVALID_INT) {
-                Toast.makeText(activity, "Οι μήνες πρέπει να είναι θετικός αριθμός.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val leadDays = leadDaysInput.text?.toString()?.trim()?.toIntOrNull()
-            if (leadDays == null || leadDays <= 0) {
-                Toast.makeText(activity, "Οι ημέρες ειδοποίησης πρέπει να είναι θετικός αριθμός.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-
-            prefs.upsertDocument(
-                CarDocument(
-                    id = existing?.id ?: UUID.randomUUID().toString(),
-                    name = name,
-                    expiryEpochDay = expiryDate,
-                    renewalMonths = months,
-                    leadDays = leadDays,
-                    note = noteInput.text?.toString()?.trim().orEmpty(),
-                    notifiedSoonKey = null,
-                    notifiedOverdueKey = null
-                )
-            )
-            MaintenanceChecker.checkAndNotify(activity)
-            onChanged()
-            dialog.dismiss()
-        }
+        )
     }
 
     fun showRenewDocumentDialog(
@@ -2055,74 +1836,82 @@ object AppDialogs {
         p: ThemePalette,
         prefs: PrefsRepository,
         doc: CarDocument,
+        anchor: View? = null,
         onChanged: () -> Unit
     ) {
         val today = LocalDate.now()
         val baseDate = doc.expiryEpochDay?.let { LocalDate.ofEpochDay(it) }
             ?.takeIf { it.isAfter(today) } ?: today
         var newExpiry = baseDate.plusMonths((doc.renewalMonths ?: 12).toLong()).toEpochDay()
+        lateinit var costRuler: TactileControls.RulerFieldController
 
-        val container = dialogVerticalContainer(activity)
-        val msg = TextView(activity).apply {
-            text = "Ορίστε τη νέα ημερομηνία λήξης για «${doc.name}»:"
-            setTextColor(p.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setPadding(0, 0, 0, UiTheme.dp(activity, 8))
-        }
-        val dateBtn = UiTheme.createButton(
-            activity,
-            p,
-            "Νέα λήξη: ${MaintenanceEvaluator.formatDate(newExpiry)}"
-        ).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        }
-        dateBtn.setOnClickListener {
-            pickDate(activity, newExpiry) { picked ->
-                newExpiry = picked
-                dateBtn.text = "Νέα λήξη: ${MaintenanceEvaluator.formatDate(picked)}"
-            }
-        }
-        val costInput = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            hint = "Κόστος ανανέωσης σε € (προαιρετικό)"
-        }
-
-        container.addView(msg)
-        container.addView(dateBtn)
-        container.addView(fieldLabel(activity, p, "Κόστος (προαιρετικά στο βιβλίο εξόδων)"))
-        container.addView(costInput)
-
-        UiTheme.dialogBuilder(activity, p)
-            .setTitle("Ανανέωση εγγράφου")
-            .setView(container)
-            .setPositiveButton("Αποθήκευση") { _, _ ->
-                prefs.upsertDocument(
-                    doc.copy(
-                        expiryEpochDay = newExpiry,
-                        notifiedSoonKey = null,
-                        notifiedOverdueKey = null
-                    )
-                )
-                val cost = parseOptionalDecimal(costInput.text?.toString())
-                if (cost != null && cost > 0.0) {
-                    prefs.upsertServiceLog(
-                        ServiceLogEntry(
-                            id = UUID.randomUUID().toString(),
-                            epochDay = today.toEpochDay(),
-                            odometerKm = prefs.getOdometerKm().roundToLong().toDouble(),
-                            title = "Ανανέωση: ${doc.name}",
-                            costEur = cost
-                        )
-                    )
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = "Ανανέωση εγγράφου",
+            subtitle = doc.name,
+            mode = SheetMode.CONTAINER_EXPAND,
+            anchor = anchor,
+            contentBuilder = { body, _ ->
+                val dateBtn = UiTheme.createButton(
+                    activity, p, "Νέα λήξη: ${MaintenanceEvaluator.formatDate(newExpiry)}"
+                ).apply {
+                    layoutParams = bottomMarginLp(activity, 12)
                 }
-                MaintenanceChecker.checkAndNotify(activity)
-                onChanged()
+                dateBtn.setOnClickListener {
+                    pickDate(activity, newExpiry, p) { picked ->
+                        newExpiry = picked
+                        dateBtn.text = "Νέα λήξη: ${MaintenanceEvaluator.formatDate(picked)}"
+                    }
+                }
+                body.addView(dateBtn)
+
+                costRuler = TactileControls.createRulerField(
+                    activity, p, "Κόστος ανανέωσης (€) — προαιρετικό",
+                    min = 0, max = 1000, step = 5, majorEvery = 10,
+                    initial = 0,
+                    formatReadout = { if (it == 0) "Χωρίς κόστος" else "$it €" },
+                    formatTick = { "${it}€" },
+                    presets = listOf(0, 40, 60, 120, 200, 300),
+                    presetFormatter = { if (it == 0) "0 €" else "$it €" },
+                    allowDecimalExact = true
+                )
+                body.addView(costRuler.view)
+            },
+            footerBuilder = { footer, handle ->
+                footer.addView(UiTheme.createButton(activity, p, "Ακύρωση").apply {
+                    layoutParams = footerBtnLp(activity, marginEndDp = 8)
+                    setOnClickListener { handle.dismiss() }
+                })
+                footer.addView(UiTheme.createButton(activity, p, "Αποθήκευση", primary = true).apply {
+                    layoutParams = footerBtnLp(activity)
+                    setOnClickListener {
+                        val prev = doc
+                        prefs.upsertDocument(doc.copy(expiryEpochDay = newExpiry, notifiedSoonKey = null, notifiedOverdueKey = null))
+                        val cost = costRuler.getOptionalExactDouble()?.takeIf { it > 0.0 }
+                        val logId = if (cost != null) UUID.randomUUID().toString() else null
+                        if (cost != null && logId != null) {
+                            prefs.upsertServiceLog(
+                                ServiceLogEntry(
+                                    id = logId, epochDay = today.toEpochDay(),
+                                    odometerKm = prefs.getOdometerKm().roundToLong().toDouble(),
+                                    title = "Ανανέωση: ${doc.name}", costEur = cost
+                                )
+                            )
+                        }
+                        AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
+                        AppMotion.confirmHaptic(this)
+                        handle.dismiss()
+                        onChanged()
+                        AppSnackbar.show(activity, p, "Ανανεώθηκε: ${doc.name}", "Αναίρεση") {
+                            prefs.upsertDocument(prev)
+                            if (logId != null) prefs.deleteServiceLog(logId)
+                            onChanged()
+                        }
+                    }
+                })
             }
-            .setNegativeButton("Ακύρωση", null)
-            .show()
+        )
     }
 
     fun showServiceLogEditorDialog(
@@ -2130,265 +1919,211 @@ object AppDialogs {
         p: ThemePalette,
         prefs: PrefsRepository,
         existing: ServiceLogEntry?,
+        anchor: View? = null,
         onChanged: () -> Unit
     ) {
-        val container = dialogVerticalContainer(activity)
-        val titleInput = EditText(activity).apply {
-            hint = "Εργασία / επισκευή (π.χ. Μπροστινά τακάκια)"
-            setText(existing?.title ?: "")
-        }
-
+        val recentWorkshops = recentWorkshopsFromLog(prefs)
+        val titleInput = TactileControls.createStyledInput(activity, p, "Εργασία / επισκευή", existing?.title.orEmpty())
+        val workshopInput = TactileControls.createStyledInput(activity, p, "Συνεργείο (προαιρετικό)", existing?.workshop.orEmpty())
+        val noteInput = TactileControls.createStyledInput(activity, p, "Σημειώσεις / ανταλλακτικά", existing?.note.orEmpty())
         var selectedDay: Long = existing?.epochDay ?: LocalDate.now().toEpochDay()
-        val dateBtn = UiTheme.createButton(
-            activity,
-            p,
-            "Ημερομηνία: ${MaintenanceEvaluator.formatDate(selectedDay)}"
-        ).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            setOnClickListener {
-                pickDate(activity, selectedDay, p) { picked ->
-                    selectedDay = picked
-                    text = "Ημερομηνία: ${MaintenanceEvaluator.formatDate(picked)}"
+        lateinit var kmDrum: TactileControls.OdometerDrumController
+        lateinit var costRuler: TactileControls.RulerFieldController
+
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = if (existing == null) "Νέα καταχώρηση σέρβις" else "Επεξεργασία καταχώρησης",
+            mode = SheetMode.BOTTOM_SHEET,
+            anchor = anchor,
+            contentBuilder = { body, _ ->
+                body.addView(fieldLabel(activity, p, "Εργασία / Επισκευή"))
+                body.addView(titleInput)
+
+                body.addView(fieldLabel(activity, p, "Ημερομηνία"))
+                val dateBtn = UiTheme.createButton(activity, p, "Ημερομηνία: ${MaintenanceEvaluator.formatDate(selectedDay)}").apply {
+                    layoutParams = bottomMarginLp(activity, 10)
+                    setOnClickListener {
+                        pickDate(activity, selectedDay, p) { picked ->
+                            selectedDay = picked
+                            text = "Ημερομηνία: ${MaintenanceEvaluator.formatDate(picked)}"
+                        }
+                    }
                 }
-            }
-        }
+                body.addView(dateBtn)
 
-        val kmInput = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "Χιλιόμετρα"
-            setText((existing?.odometerKm ?: prefs.getOdometerKm()).roundToLong().toString())
-        }
-        val costInput = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            hint = "Κόστος σε € (προαιρετικό)"
-            setText(existing?.costEur?.let { String.format(Locale.US, "%.2f", it) } ?: "")
-        }
-        val workshopInput = EditText(activity).apply {
-            hint = "Συνεργείο (προαιρετικό)"
-            setText(existing?.workshop ?: "")
-        }
-        val noteInput = EditText(activity).apply {
-            hint = "Σημειώσεις / ανταλλακτικά (προαιρετικό)"
-            setText(existing?.note ?: "")
-        }
-
-        container.addView(fieldLabel(activity, p, "Εργασία / Επισκευή"))
-        container.addView(titleInput)
-        container.addView(fieldLabel(activity, p, "Ημερομηνία"))
-        container.addView(dateBtn)
-        container.addView(fieldLabel(activity, p, "Χιλιόμετρα"))
-        container.addView(kmInput)
-        container.addView(fieldLabel(activity, p, "Κόστος (€)"))
-        container.addView(costInput)
-        container.addView(fieldLabel(activity, p, "Συνεργείο"))
-        container.addView(workshopInput)
-        container.addView(fieldLabel(activity, p, "Σημειώσεις"))
-        container.addView(noteInput)
-
-        val scroll = ScrollView(activity).apply { addView(container) }
-        val builder = UiTheme.dialogBuilder(activity, p)
-            .setTitle(if (existing == null) "Νέα καταχώρηση σέρβις" else "Επεξεργασία καταχώρησης")
-            .setView(scroll)
-            .setPositiveButton("Αποθήκευση", null)
-            .setNegativeButton("Ακύρωση", null)
-
-        if (existing != null) {
-            builder.setNeutralButton("Διαγραφή") { _, _ ->
-                prefs.deleteServiceLog(existing.id)
-                onChanged()
-            }
-        }
-
-        val dialog = builder.create()
-        dialog.show()
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val title = titleInput.text?.toString()?.trim().orEmpty()
-            if (title.isEmpty()) {
-                Toast.makeText(activity, "Συμπληρώστε την εργασία.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val km = parseWholeKm(kmInput.text?.toString()) ?: run {
-                Toast.makeText(activity, "Εισάγετε έγκυρα χιλιόμετρα.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val cost = parseOptionalDecimal(costInput.text?.toString())
-            prefs.upsertServiceLog(
-                ServiceLogEntry(
-                    id = existing?.id ?: UUID.randomUUID().toString(),
-                    epochDay = selectedDay,
-                    odometerKm = km,
-                    title = title,
-                    costEur = cost,
-                    workshop = workshopInput.text?.toString()?.trim().orEmpty(),
-                    note = noteInput.text?.toString()?.trim().orEmpty()
+                kmDrum = TactileControls.createOdometerDrumPicker(
+                    activity, p, existing?.odometerKm ?: prefs.getOdometerKm(),
+                    "ΧΙΛΙΟΜΕΤΡΑ ΚΑΤΑΧΩΡΗΣΗΣ", wheelHeightDp = 100
                 )
-            )
-            onChanged()
-            dialog.dismiss()
-        }
+                body.addView(kmDrum.view.apply { layoutParams = bottomMarginLp(activity, 10) })
+
+                costRuler = TactileControls.createRulerField(
+                    activity, p, "Κόστος (€)",
+                    min = 0, max = 2500, step = 5, majorEvery = 10,
+                    initial = (existing?.costEur?.roundToInt() ?: 0).coerceIn(0, 2500),
+                    formatReadout = { if (it == 0) "Χωρίς κόστος" else "$it €" },
+                    formatTick = { "${it}€" },
+                    presets = listOf(0, 40, 80, 120, 200, 350, 500),
+                    presetFormatter = { if (it == 0) "0 €" else "$it €" },
+                    allowDecimalExact = true
+                )
+                body.addView(costRuler.view)
+
+                body.addView(fieldLabel(activity, p, "Συνεργείο"))
+                if (recentWorkshops.isNotEmpty()) {
+                    body.addView(TactileControls.createChipStrip(activity, p, recentWorkshops) { idx ->
+                        workshopInput.setText(recentWorkshops[idx])
+                    }.apply { layoutParams = bottomMarginLp(activity, 8) })
+                }
+                body.addView(workshopInput)
+                body.addView(fieldLabel(activity, p, "Σημειώσεις"))
+                body.addView(noteInput)
+            },
+            footerBuilder = { footer, handle ->
+                footer.addView(UiTheme.createButton(activity, p, "Ακύρωση").apply {
+                    layoutParams = footerBtnLp(activity, marginEndDp = 8)
+                    setOnClickListener { handle.dismiss() }
+                })
+                footer.addView(UiTheme.createButton(activity, p, "Αποθήκευση", primary = true).apply {
+                    layoutParams = footerBtnLp(activity)
+                    setOnClickListener {
+                        val title = titleInput.text?.toString()?.trim().orEmpty()
+                        if (title.isEmpty()) {
+                            handle.showError("Συμπληρώστε την εργασία.")
+                            return@setOnClickListener
+                        }
+                        val cost = costRuler.getOptionalExactDouble()?.takeIf { it > 0.0 }
+                        prefs.upsertServiceLog(
+                            ServiceLogEntry(
+                                id = existing?.id ?: UUID.randomUUID().toString(),
+                                epochDay = selectedDay,
+                                odometerKm = kmDrum.getKm(),
+                                title = title,
+                                costEur = cost,
+                                workshop = workshopInput.text?.toString()?.trim().orEmpty(),
+                                note = noteInput.text?.toString()?.trim().orEmpty()
+                            )
+                        )
+                        AppMotion.confirmHaptic(this)
+                        handle.dismiss()
+                        onChanged()
+                    }
+                })
+            }
+        )
     }
 
     fun showLpgTankSettingsDialog(
         activity: Activity,
         p: ThemePalette,
         prefs: PrefsRepository,
+        anchor: View? = null,
         onChanged: () -> Unit
     ) {
         val state = prefs.getLpgTankState()
-        val container = dialogVerticalContainer(activity)
-
-        val switchRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, UiTheme.dp(activity, 8))
-        }
-        switchRow.addView(TextView(activity).apply {
-            text = "Ενεργή ειδοποίηση γεμίσματος"
-            setTextColor(p.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        val enabledSwitch = Switch(activity).apply {
-            isChecked = state.enabled
-            UiTheme.styleSwitch(this, p)
-        }
-        switchRow.addView(enabledSwitch)
-
-        val rangeInput = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "π.χ. 400"
-            setText(state.rangeKm.toString())
-        }
-        val warnInput = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "π.χ. 60"
-            setText(state.warnBeforeKm.toString())
-        }
-
         val currentOdo = prefs.getOdometerKm().roundToLong().toDouble()
         val initialKmAgo = MaintenanceEvaluator.lpgKmAgoFromLastFill(currentOdo, state.lastFillKm)
+        var enabled = state.enabled
+        var trackFill = initialKmAgo != null
 
-        val kmAgoInput = EditText(activity).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "π.χ. 0 (μόλις γέμισα) ή 150"
-            setText(initialKmAgo?.toString() ?: "")
-        }
+        lateinit var rangeRuler: TactileControls.RulerFieldController
+        lateinit var warnRuler: TactileControls.RulerFieldController
+        lateinit var kmAgoRuler: TactileControls.RulerFieldController
 
-        val quickRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = UiTheme.dp(activity, 6)
-            }
-        }
-        val presets = listOf(0, 100, 200, 300)
-        presets.forEachIndexed { idx, preset ->
-            val btn = UiTheme.createButton(activity, p, preset.toString()).apply {
-                setPadding(
-                    UiTheme.dp(activity, 4),
-                    UiTheme.dp(activity, 8),
-                    UiTheme.dp(activity, 4),
-                    UiTheme.dp(activity, 8)
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = "Ρυθμίσεις υγραερίου (LPG)",
+            mode = SheetMode.BOTTOM_SHEET,
+            anchor = anchor,
+            contentBuilder = { body, _ ->
+                body.addView(makeSwitchRow(activity, p, "Ενεργή ειδοποίηση γεμίσματος", enabled) { enabled = it })
+
+                rangeRuler = TactileControls.createRulerField(
+                    activity, p, "Αυτονομία γεμίσματος (km)",
+                    min = 150, max = 900, step = 10, majorEvery = 5,
+                    initial = state.rangeKm.coerceIn(150, 900),
+                    formatReadout = { MaintenanceEvaluator.formatKmWhole(it) },
+                    formatTick = { it.toString() },
+                    presets = listOf(300, 350, 400, 450, 500, 600)
                 )
-                layoutParams = LinearLayout.LayoutParams(
-                    0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    1f
-                ).apply {
-                    if (idx < presets.lastIndex) {
-                        marginEnd = UiTheme.dp(activity, 4)
+                body.addView(rangeRuler.view)
+
+                warnRuler = TactileControls.createRulerField(
+                    activity, p, "Ειδοποίηση πριν αδειάσει (km)",
+                    min = 20, max = 200, step = 10, majorEvery = 4,
+                    initial = state.warnBeforeKm.coerceIn(20, 200),
+                    formatReadout = { MaintenanceEvaluator.formatKmWhole(it) },
+                    formatTick = { it.toString() },
+                    presets = listOf(40, 60, 80, 100)
+                )
+                body.addView(warnRuler.view)
+
+                val kmAgoBox = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    visibility = if (trackFill) View.VISIBLE else View.GONE
+                }
+                kmAgoRuler = TactileControls.createRulerField(
+                    activity, p, "Πριν πόσα km γέμισα τελευταία φορά;",
+                    min = 0, max = 800, step = 10, majorEvery = 5,
+                    initial = (initialKmAgo?.toInt() ?: 0).coerceIn(0, 800),
+                    formatReadout = { if (it == 0) "Μόλις γέμισα (0 km)" else "Πριν $it km" },
+                    formatTick = { it.toString() },
+                    presets = listOf(0, 100, 200, 300),
+                    presetFormatter = { if (it == 0) "Φουλ (0)" else "$it km" }
+                )
+                kmAgoBox.addView(kmAgoRuler.view)
+                body.addView(makeSwitchRow(activity, p, "Ορισμός τελευταίου γεμίσματος", trackFill) {
+                    trackFill = it
+                    kmAgoBox.visibility = if (it) View.VISIBLE else View.GONE
+                })
+                body.addView(kmAgoBox)
+            },
+            footerBuilder = { footer, handle ->
+                footer.addView(UiTheme.createButton(activity, p, "Ακύρωση").apply {
+                    layoutParams = footerBtnLp(activity, marginEndDp = 8)
+                    setOnClickListener { handle.dismiss() }
+                })
+                footer.addView(UiTheme.createButton(activity, p, "Αποθήκευση", primary = true).apply {
+                    layoutParams = footerBtnLp(activity)
+                    setOnClickListener {
+                        val range = rangeRuler.getValue()
+                        val warn = warnRuler.getValue().coerceIn(10, range - 10)
+                        val newLastFillKm: Double?
+                        val newFillDay: Long?
+                        if (!trackFill) {
+                            newLastFillKm = null
+                            newFillDay = null
+                        } else {
+                            val ago = kmAgoRuler.getValue()
+                            if (initialKmAgo != null && ago.toLong() == initialKmAgo && state.lastFillKm != null) {
+                                newLastFillKm = state.lastFillKm
+                                newFillDay = state.lastFillEpochDay
+                            } else {
+                                newLastFillKm = MaintenanceEvaluator.lpgLastFillKmFromKmAgo(currentOdo, ago.toDouble())
+                                newFillDay = if (ago == 0) LocalDate.now().toEpochDay() else null
+                            }
+                        }
+                        prefs.saveLpgTankState(
+                            LpgTankState(
+                                enabled = enabled,
+                                rangeKm = range,
+                                warnBeforeKm = warn,
+                                lastFillKm = newLastFillKm,
+                                lastFillEpochDay = newFillDay,
+                                notifiedSoonCycleKey = null,
+                                notifiedEmptyCycleKey = null
+                            )
+                        )
+                        AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
+                        AppMotion.confirmHaptic(this)
+                        handle.dismiss()
+                        onChanged()
                     }
-                }
-                setOnClickListener {
-                    kmAgoInput.setText(preset.toString())
-                    kmAgoInput.setSelection(kmAgoInput.text.length)
-                }
+                })
             }
-            quickRow.addView(btn)
-        }
-
-        val kmAgoHelpText = TextView(activity).apply {
-            text = "0 = μόλις γέμισα φουλ • Αφήστε κενό για εκκαθάριση."
-            setTextColor(p.textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(0, UiTheme.dp(activity, 6), 0, 0)
-        }
-
-        container.addView(switchRow)
-        container.addView(fieldLabel(activity, p, "Πόσα km βγάζει ένα γέμισμα (αυτονομία)"))
-        container.addView(rangeInput)
-        container.addView(fieldLabel(activity, p, "Ειδοποίηση πόσα km πριν αδειάσει"))
-        container.addView(warnInput)
-        container.addView(fieldLabel(activity, p, "Πριν πόσα km γέμισα τελευταία φορά;"))
-        container.addView(kmAgoInput)
-        container.addView(quickRow)
-        container.addView(kmAgoHelpText)
-
-        val scroll = ScrollView(activity).apply { addView(container) }
-        val dialog = UiTheme.dialogBuilder(activity, p)
-            .setTitle("Ρυθμίσεις υγραερίου (LPG)")
-            .setView(scroll)
-            .setPositiveButton("Αποθήκευση", null)
-            .setNegativeButton("Ακύρωση", null)
-            .create()
-        dialog.show()
-
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val range = rangeInput.text?.toString()?.trim()?.toIntOrNull()
-            if (range == null || range < 50) {
-                Toast.makeText(activity, "Βάλτε έγκυρη αυτονομία (τουλάχιστον 50 km).", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val warn = warnInput.text?.toString()?.trim()?.toIntOrNull()
-            if (warn == null || warn <= 0 || warn >= range) {
-                Toast.makeText(
-                    activity,
-                    "Τα km προειδοποίησης πρέπει να είναι από 1 έως ${range - 1}.",
-                    Toast.LENGTH_SHORT
-                ).show()
-                return@setOnClickListener
-            }
-
-            val kmAgoRaw = kmAgoInput.text?.toString()?.trim().orEmpty()
-            val newLastFillKm: Double?
-            val newFillDay: Long?
-            if (kmAgoRaw.isEmpty()) {
-                newLastFillKm = null
-                newFillDay = null
-            } else {
-                val kmAgo = parseWholeKm(kmAgoRaw) ?: run {
-                    Toast.makeText(activity, "Μη έγκυρα km πριν το τελευταίο γέμισμα.", Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-                if (initialKmAgo != null && kmAgo.roundToLong() == initialKmAgo && state.lastFillKm != null) {
-                    newLastFillKm = state.lastFillKm
-                    newFillDay = state.lastFillEpochDay
-                } else {
-                    newLastFillKm = MaintenanceEvaluator.lpgLastFillKmFromKmAgo(currentOdo, kmAgo)
-                    newFillDay = if (kmAgo.roundToLong() == 0L) LocalDate.now().toEpochDay() else null
-                }
-            }
-
-            prefs.saveLpgTankState(
-                LpgTankState(
-                    enabled = enabledSwitch.isChecked,
-                    rangeKm = range,
-                    warnBeforeKm = warn,
-                    lastFillKm = newLastFillKm,
-                    lastFillEpochDay = newFillDay,
-                    notifiedSoonCycleKey = null,
-                    notifiedEmptyCycleKey = null
-                )
-            )
-            MaintenanceChecker.checkAndNotify(activity)
-            onChanged()
-            dialog.dismiss()
-        }
+        )
     }
 
     fun showBluetoothPickerDialog(
@@ -2396,76 +2131,19 @@ object AppDialogs {
         p: ThemePalette,
         initialDevices: List<BtDeviceRowInfo>,
         hasSelectedDevice: Boolean,
+        anchor: View? = null,
         onSelectDevice: (address: String, name: String) -> Unit,
         onClearSelection: () -> Unit,
         onOpenBtSettings: () -> Unit
-    ): Pair<AlertDialog, (List<BtDeviceRowInfo>) -> Unit> {
-        val container = dialogVerticalContainer(activity)
-        container.addView(TextView(activity).apply {
-            text = "Επιλέξτε οποιαδήποτε συσκευή Bluetooth έχετε στο αυτοκίνητο (ηχοσύστημα, φορητό ηχείο ποτηροθήκης, FM transmitter, ακουστικά κ.λπ.)."
-            setTextColor(p.textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setPadding(0, 0, 0, UiTheme.dp(activity, 10))
-        })
-
-        val listContainer = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = UiTheme.dp(activity, 10)
-            }
-        }
-        container.addView(listContainer)
-
-        val settingsBtn = UiTheme.createButton(
-            activity,
-            p,
-            "Ρυθμίσεις Bluetooth κινητού",
-            primary = initialDevices.isEmpty()
-        ).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        }
-        container.addView(settingsBtn)
-
-        var clearBtn: View? = null
-        if (hasSelectedDevice) {
-            clearBtn = UiTheme.createButton(activity, p, "Καμία συσκευή (εκκαθάριση)", softDanger = true).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    topMargin = UiTheme.dp(activity, 8)
-                }
-            }
-            container.addView(clearBtn)
-        }
-
-        val rootScroll = ScrollView(activity).apply { addView(container) }
-        val dialog = UiTheme.dialogBuilder(activity, p)
-            .setTitle("Επιλογή συσκευής Bluetooth")
-            .setView(rootScroll)
-            .setNegativeButton("Κλείσιμο", null)
-            .create()
-
-        settingsBtn.setOnClickListener {
-            dialog.dismiss()
-            onOpenBtSettings()
-        }
-        clearBtn?.setOnClickListener {
-            dialog.dismiss()
-            onClearSelection()
-        }
+    ): Pair<AppSheet.Handle, (List<BtDeviceRowInfo>) -> Unit> {
+        lateinit var listContainer: LinearLayout
+        lateinit var handleRef: AppSheet.Handle
 
         val renderRows: (List<BtDeviceRowInfo>) -> Unit = { devices ->
             listContainer.removeAllViews()
             if (devices.isEmpty()) {
                 listContainer.addView(TextView(activity).apply {
-                    text = "Δεν βρέθηκαν συζευγμένες συσκευές Bluetooth. Πατήστε «Ρυθμίσεις Bluetooth κινητού» για να συνδέσετε τη συσκευή σας."
+                    text = "Δεν βρέθηκαν συζευγμένες συσκευές. Πατήστε «Ρυθμίσεις Bluetooth» παρακάτω."
                     setTextColor(p.textSecondary)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                     setPadding(0, UiTheme.dp(activity, 6), 0, UiTheme.dp(activity, 6))
@@ -2474,8 +2152,8 @@ object AppDialogs {
                 for (dev in devices) {
                     val rowBg = when {
                         dev.isSelected -> UiTheme.roundedRect(activity, p.accentSoftBg, 12, p.accent, 2)
-                        dev.isConnected -> UiTheme.roundedRect(activity, p.bg, 12, p.okColor, 1)
-                        else -> UiTheme.roundedRect(activity, p.bg, 12, p.cardBorder, 1)
+                        dev.isConnected -> UiTheme.roundedRect(activity, p.secondaryBtnBg, 12, p.okColor, 1)
+                        else -> UiTheme.roundedRect(activity, p.secondaryBtnBg, 12, p.cardBorder, 1)
                     }
                     val row = LinearLayout(activity).apply {
                         orientation = LinearLayout.VERTICAL
@@ -2484,18 +2162,13 @@ object AppDialogs {
                         background = rowBg
                         val pad = UiTheme.dp(activity, 12)
                         setPadding(pad, pad, pad, pad)
-                        layoutParams = LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT,
-                            LinearLayout.LayoutParams.WRAP_CONTENT
-                        ).apply {
-                            bottomMargin = UiTheme.dp(activity, 8)
-                        }
+                        layoutParams = bottomMarginLp(activity, 8)
                         setOnClickListener {
-                            dialog.dismiss()
+                            AppMotion.confirmHaptic(this)
+                            handleRef.dismiss()
                             onSelectDevice(dev.address, dev.name)
                         }
                     }
-
                     val topRow = LinearLayout(activity).apply {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
@@ -2503,58 +2176,53 @@ object AppDialogs {
                     topRow.addView(TextView(activity).apply {
                         text = dev.name
                         setTextColor(p.textPrimary)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
                         typeface = Typeface.DEFAULT_BOLD
                         layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                             marginEnd = UiTheme.dp(activity, 6)
                         }
                     })
-                    if (dev.isConnected) {
-                        topRow.addView(UiTheme.createBadge(activity, "Συνδεδεμένο", p.okColor, p.okSoftBg))
-                    }
-                    if (dev.isSelected) {
-                        topRow.addView(UiTheme.createBadge(activity, "Επιλεγμένο", p.accent, p.accentSoftBg).apply {
-                            if (dev.isConnected) {
-                                layoutParams = LinearLayout.LayoutParams(
-                                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                                    LinearLayout.LayoutParams.WRAP_CONTENT
-                                ).apply {
-                                    marginStart = UiTheme.dp(activity, 4)
-                                }
-                            }
-                        })
-                    }
-
-                    val subRow = LinearLayout(activity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        setPadding(0, UiTheme.dp(activity, 6), 0, 0)
-                    }
-                    subRow.addView(UiTheme.createBadge(activity, dev.typeLabel, p.secondaryBtnText, p.secondaryBtnBg).apply {
-                        layoutParams = LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.WRAP_CONTENT,
-                            LinearLayout.LayoutParams.WRAP_CONTENT
-                        ).apply {
-                            marginEnd = UiTheme.dp(activity, 8)
-                        }
-                    })
-                    subRow.addView(TextView(activity).apply {
-                        text = dev.address
+                    if (dev.isConnected) topRow.addView(UiTheme.createBadge(activity, "Συνδεδεμένο", p.okColor, p.okSoftBg))
+                    if (dev.isSelected) topRow.addView(UiTheme.createBadge(activity, "Επιλεγμένο", p.accent, p.accentSoftBg))
+                    row.addView(topRow)
+                    row.addView(TextView(activity).apply {
+                        text = "${dev.typeLabel} • ${dev.address}"
                         setTextColor(p.textSecondary)
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                        typeface = Typeface.MONOSPACE
+                        setPadding(0, UiTheme.dp(activity, 4), 0, 0)
                     })
-
-                    row.addView(topRow)
-                    row.addView(subRow)
                     listContainer.addView(row)
                 }
             }
         }
 
+        handleRef = AppSheet.show(
+            activity = activity,
+            p = p,
+            title = "Συσκευή Bluetooth",
+            subtitle = "Επιλέξτε το ηχοσύστημα ή τον πομπό του αυτοκινήτου",
+            mode = SheetMode.BOTTOM_SHEET,
+            anchor = anchor,
+            contentBuilder = { body, h ->
+                listContainer = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = bottomMarginLp(activity, 8)
+                }
+                body.addView(listContainer)
+                body.addView(actionButton(activity, p, "Ρυθμίσεις Bluetooth κινητού", primary = initialDevices.isEmpty()) {
+                    h.dismiss()
+                    onOpenBtSettings()
+                })
+                if (hasSelectedDevice) {
+                    body.addView(actionButton(activity, p, "Καμία συσκευή (εκκαθάριση)", softDanger = true, bottomMarginDp = 0) {
+                        h.dismiss()
+                        onClearSelection()
+                    })
+                }
+            }
+        )
         renderRows(initialDevices)
-        dialog.show()
-        return dialog to renderRows
+        return handleRef to renderRows
     }
 
     fun pickPastDate(
@@ -2571,21 +2239,14 @@ object AppDialogs {
             android.R.style.Theme_DeviceDefault_Light_Dialog_Alert
         }
         val picker = DatePickerDialog(
-            activity,
-            themeRes,
+            activity, themeRes,
             { _, year, monthZero, day ->
-                val picked = LocalDate.of(year, monthZero + 1, day).toEpochDay().coerceAtMost(maxEpochDay)
-                onPicked(picked)
+                onPicked(LocalDate.of(year, monthZero + 1, day).toEpochDay().coerceAtMost(maxEpochDay))
             },
-            initial.year,
-            initial.monthValue - 1,
-            initial.dayOfMonth
+            initial.year, initial.monthValue - 1, initial.dayOfMonth
         )
         val maxMillis = LocalDate.ofEpochDay(maxEpochDay)
-            .plusDays(1L)
-            .atStartOfDay(ZoneId.systemDefault())
-            .toInstant()
-            .toEpochMilli() - 1L
+            .plusDays(1L).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() - 1L
         picker.datePicker.maxDate = maxMillis
         picker.show()
     }
@@ -2593,9 +2254,9 @@ object AppDialogs {
     fun showTripDetailDialog(
         activity: Activity,
         p: ThemePalette,
-        trip: TripRecord
+        trip: TripRecord,
+        anchor: View? = null
     ) {
-        val container = dialogVerticalContainer(activity)
         val route = trip.routeType()
         val (loKm, midKm, hiKm) = trip.effectiveSpeedZones()
         val totalZoneKm = (loKm + midKm + hiKm).coerceAtLeast(0.0001)
@@ -2603,53 +2264,643 @@ object AppDialogs {
         val hiPct = ((hiKm * 100.0) / totalZoneKm).roundToLong().coerceIn(0L, 100L - loPct)
         val midPct = (100L - loPct - hiPct).coerceIn(0L, 100L)
 
-        val specs = buildList {
-            add("Ημερομηνία & Ώρα" to "${MaintenanceEvaluator.formatDateTime(trip.startTimeMs)} – ${MaintenanceEvaluator.formatTime(trip.endTimeMs)}")
-            add("Απόσταση" to MaintenanceEvaluator.formatTripDistance(trip.distanceKm))
-            add("Διάρκεια" to MaintenanceEvaluator.formatDurationMinutes(trip.durationMinutes()))
-            add("Τύπος διαδρομής" to route.label)
-            add("Μέση ταχύτητα" to "${trip.avgSpeedKmh().roundToLong()} km/h")
-            if (trip.movingSeconds >= 30L) {
-                add(
-                    "Μέση ταχύτητα εν κινήσει" to
-                        "${trip.movingAvgSpeedKmh().roundToLong()} km/h (${MaintenanceEvaluator.formatDurationMinutes((trip.movingSeconds / 60L).coerceAtLeast(1L))})"
-                )
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = "Ανάλυση διαδρομής",
+            subtitle = "${MaintenanceEvaluator.formatDateTime(trip.startTimeMs)} – ${MaintenanceEvaluator.formatTime(trip.endTimeMs)}",
+            mode = SheetMode.CONTAINER_EXPAND,
+            anchor = anchor,
+            contentBuilder = { body, _ ->
+                val specs = buildList {
+                    add("Απόσταση" to MaintenanceEvaluator.formatTripDistance(trip.distanceKm))
+                    add("Διάρκεια" to MaintenanceEvaluator.formatDurationMinutes(trip.durationMinutes()))
+                    add("Τύπος διαδρομής" to route.label)
+                    add("Μέση ταχύτητα" to "${trip.avgSpeedKmh().roundToLong()} km/h")
+                    if (trip.movingSeconds >= 30L) {
+                        add("Εν κινήσει" to "${trip.movingAvgSpeedKmh().roundToLong()} km/h")
+                    }
+                    if (trip.maxSpeedKmh >= 5.0) {
+                        add("Μέγιστη ταχύτητα" to "${trip.maxSpeedKmh.roundToLong()} km/h")
+                    }
+                    add("<50 km/h" to "$loPct% (${MaintenanceEvaluator.formatTripDistance(loKm)})")
+                    add("50–90 km/h" to "$midPct% (${MaintenanceEvaluator.formatTripDistance(midKm)})")
+                    add("≥90 km/h" to "$hiPct% (${MaintenanceEvaluator.formatTripDistance(hiKm)})")
+                }
+                specs.forEachIndexed { idx, (k, v) ->
+                    if (idx > 0) body.addView(UiTheme.insetDivider(activity, p, 0))
+                    val row = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        setPadding(0, UiTheme.dp(activity, 8), 0, UiTheme.dp(activity, 8))
+                    }
+                    row.addView(TextView(activity).apply {
+                        text = k
+                        setTextColor(p.textSecondary)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    row.addView(TextView(activity).apply {
+                        text = v
+                        setTextColor(p.textPrimary)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                        typeface = Typeface.DEFAULT_BOLD
+                    })
+                    body.addView(row)
+                }
             }
-            if (trip.maxSpeedKmh >= 5.0) {
-                add("Μέγιστη ταχύτητα" to "${trip.maxSpeedKmh.roundToLong()} km/h")
+        )
+    }
+
+    fun showUpdateAvailableDialog(
+        activity: Activity,
+        p: ThemePalette,
+        prefs: PrefsRepository,
+        release: GitHubReleaseInfo,
+        allowSkip: Boolean,
+        anchor: View? = null
+    ) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val channel = AppUpdater.currentChannel()
+        val cleanNotes = release.notes
+            .replace(Regex("""<!--[\s\S]*?-->"""), "")
+            .trim()
+            .ifBlank { "Νέα έκδοση διαθέσιμη στο GitHub." }
+
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = "Διαθέσιμη ενημέρωση",
+            subtitle = "v${BuildConfig.VERSION_NAME} → ${release.tagName} • ${channel.label}",
+            mode = SheetMode.CONTAINER_EXPAND,
+            anchor = anchor,
+            contentBuilder = { body, _ ->
+                body.addView(TextView(activity).apply {
+                    text = "${release.apkName} • ${AppUpdater.formatFileSize(release.apkSizeBytes)}"
+                    setTextColor(p.textSecondary)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setPadding(0, 0, 0, UiTheme.dp(activity, 8))
+                })
+                body.addView(TextView(activity).apply {
+                    text = cleanNotes
+                    setTextColor(p.textPrimary)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    setLineSpacing(UiTheme.dp(activity, 2).toFloat(), 1f)
+                    background = UiTheme.roundedRect(activity, p.secondaryBtnBg, 12, p.cardBorder, 1)
+                    val pad = UiTheme.dp(activity, 12)
+                    setPadding(pad, pad, pad, pad)
+                })
+            },
+            footerBuilder = { footer, handle ->
+                footer.addView(UiTheme.createButton(activity, p, if (allowSkip) "Παράλειψη" else "Αργότερα").apply {
+                    layoutParams = footerBtnLp(activity, marginEndDp = 8)
+                    setOnClickListener {
+                        if (allowSkip) prefs.setSkippedUpdateTag(release.tagName)
+                        handle.dismiss()
+                    }
+                })
+                footer.addView(UiTheme.createButton(activity, p, "Εγκατάσταση", primary = true).apply {
+                    layoutParams = footerBtnLp(activity)
+                    setOnClickListener {
+                        val canInstall = try { activity.packageManager.canRequestPackageInstalls() } catch (_: Throwable) { true }
+                        if (!canInstall) {
+                            handle.dismiss()
+                            showConfirmSheet(
+                                activity, p, "Άδεια εγκατάστασης",
+                                "Ενεργοποιήστε το «Να επιτρέπεται από αυτή την πηγή» για το ${activity.getString(R.string.app_name)}.",
+                                "Ρυθμίσεις"
+                            ) {
+                                try {
+                                    activity.startActivity(
+                                        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}"))
+                                    )
+                                } catch (_: Throwable) {
+                                }
+                            }
+                            return@setOnClickListener
+                        }
+                        handle.dismiss()
+                        startUpdateDownloadWithProgress(activity, p, release)
+                    }
+                })
             }
-            add(
-                "Ζώνες ταχύτητας" to
-                    "<50: ${loPct}% (${MaintenanceEvaluator.formatTripDistance(loKm)})\n" +
-                    "50–90: ${midPct}% (${MaintenanceEvaluator.formatTripDistance(midKm)})\n" +
-                    "≥90: ${hiPct}% (${MaintenanceEvaluator.formatTripDistance(hiKm)})"
-            )
+        )
+    }
+
+    private fun startUpdateDownloadWithProgress(
+        activity: Activity,
+        p: ThemePalette,
+        release: GitHubReleaseInfo
+    ) {
+        lateinit var statusText: TextView
+        lateinit var bar: ProgressBar
+        val handle = AppSheet.show(
+            activity = activity,
+            p = p,
+            title = "Λήψη ενημέρωσης",
+            subtitle = release.tagName,
+            mode = SheetMode.CONTAINER_EXPAND,
+            cancelable = false,
+            contentBuilder = { body, _ ->
+                statusText = TextView(activity).apply {
+                    text = "Λήψη… 0%"
+                    setTextColor(p.textPrimary)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    setPadding(0, 0, 0, UiTheme.dp(activity, 10))
+                }
+                bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+                    max = 100
+                    progress = 0
+                }
+                body.addView(statusText)
+                body.addView(bar)
+            }
+        )
+        AppUpdater.downloadAndInstallApk(
+            context = activity,
+            release = release,
+            onProgress = { pct ->
+                if (!activity.isFinishing && !activity.isDestroyed && handle.isShowing()) {
+                    bar.progress = pct
+                    statusText.text = "Λήψη… $pct%"
+                }
+            },
+            onComplete = { ok, errorMsg ->
+                if (!activity.isFinishing && !activity.isDestroyed) {
+                    handle.dismiss()
+                    if (!ok) {
+                        AppSnackbar.show(activity, p, errorMsg ?: "Αποτυχία λήψης ενημέρωσης.")
+                    }
+                }
+            }
+        )
+    }
+
+    fun showMaintenanceItemActionsDialog(
+        activity: Activity,
+        p: ThemePalette,
+        prefs: PrefsRepository,
+        eval: ItemEvaluation,
+        anchor: View? = null,
+        onChanged: () -> Unit
+    ) {
+        val (statusColor, _) = UiTheme.statusColors(p, eval.status)
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = eval.item.name,
+            mode = SheetMode.CONTAINER_EXPAND,
+            anchor = anchor,
+            contentBuilder = { body, handle ->
+                body.addView(statusBannerRow(activity, p, statusColor, "${MaintenanceEvaluator.formatStatusLabel(eval.status)} • ${MaintenanceEvaluator.formatRemainingDetails(eval)}"))
+                body.addView(metaBlock(activity, p, "${MaintenanceEvaluator.formatInterval(eval.item)}\n${MaintenanceEvaluator.formatLastDone(eval.item)}"))
+                body.addView(actionButton(activity, p, "Καταχώρηση ως «Έγινε»", primary = true) {
+                    handle.dismiss()
+                    showMarkDoneDialog(activity, p, prefs, eval.item, anchor, onChanged)
+                })
+                body.addView(actionButton(activity, p, "Επεξεργασία εργασίας") {
+                    handle.dismiss()
+                    showItemEditorDialog(activity, p, prefs, eval.item, anchor, onChanged)
+                })
+                body.addView(actionButton(activity, p, "Διαγραφή", softDanger = true, bottomMarginDp = 0) {
+                    val prev = eval.item
+                    prefs.deleteItem(prev.id)
+                    AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
+                    handle.dismiss()
+                    onChanged()
+                    AppSnackbar.show(activity, p, "Διαγράφηκε: ${prev.name}", "Αναίρεση") {
+                        prefs.upsertItem(prev)
+                        onChanged()
+                    }
+                })
+            }
+        )
+    }
+
+    fun showDocumentActionsDialog(
+        activity: Activity,
+        p: ThemePalette,
+        prefs: PrefsRepository,
+        eval: DocumentEvaluation,
+        anchor: View? = null,
+        onChanged: () -> Unit
+    ) {
+        val (statusColor, _) = UiTheme.statusColors(p, eval.status)
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = eval.document.name,
+            mode = SheetMode.CONTAINER_EXPAND,
+            anchor = anchor,
+            contentBuilder = { body, handle ->
+                body.addView(statusBannerRow(activity, p, statusColor, "${MaintenanceEvaluator.formatStatusLabel(eval.status)} • ${MaintenanceEvaluator.formatDocumentRemaining(eval)}"))
+                val metaLines = ArrayList<String>()
+                eval.document.expiryEpochDay?.let { metaLines.add("Λήξη: ${MaintenanceEvaluator.formatDate(it)}") }
+                eval.document.renewalMonths?.let { metaLines.add("Ανανέωση κάθε $it μήνες") }
+                if (eval.document.note.isNotBlank()) metaLines.add(eval.document.note)
+                if (metaLines.isNotEmpty()) body.addView(metaBlock(activity, p, metaLines.joinToString("\n")))
+
+                body.addView(actionButton(activity, p, "Ανανεώθηκε", primary = true) {
+                    handle.dismiss()
+                    showRenewDocumentDialog(activity, p, prefs, eval.document, anchor, onChanged)
+                })
+                body.addView(actionButton(activity, p, "Επεξεργασία εγγράφου") {
+                    handle.dismiss()
+                    showDocumentEditorDialog(activity, p, prefs, eval.document, anchor, onChanged)
+                })
+                body.addView(actionButton(activity, p, "Διαγραφή", softDanger = true, bottomMarginDp = 0) {
+                    val prev = eval.document
+                    prefs.deleteDocument(prev.id)
+                    AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
+                    handle.dismiss()
+                    onChanged()
+                    AppSnackbar.show(activity, p, "Διαγράφηκε: ${prev.name}", "Αναίρεση") {
+                        prefs.upsertDocument(prev)
+                        onChanged()
+                    }
+                })
+            }
+        )
+    }
+
+    fun showServiceLogActionsDialog(
+        activity: Activity,
+        p: ThemePalette,
+        prefs: PrefsRepository,
+        entry: ServiceLogEntry,
+        anchor: View? = null,
+        onChanged: () -> Unit
+    ) {
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = entry.title,
+            mode = SheetMode.CONTAINER_EXPAND,
+            anchor = anchor,
+            contentBuilder = { body, handle ->
+                val lines = ArrayList<String>()
+                lines.add("Ημερομηνία: ${MaintenanceEvaluator.formatDate(entry.epochDay)}")
+                lines.add("Οδόμετρο: ${MaintenanceEvaluator.formatKmWhole(entry.odometerKm)}")
+                entry.costEur?.let { lines.add("Κόστος: ${MaintenanceEvaluator.formatEur(it)}") }
+                if (entry.workshop.isNotBlank()) lines.add("Συνεργείο: ${entry.workshop}")
+                if (entry.note.isNotBlank()) lines.add("Σημειώσεις: ${entry.note}")
+                body.addView(metaBlock(activity, p, lines.joinToString("\n")))
+
+                body.addView(actionButton(activity, p, "Επεξεργασία καταχώρησης", primary = true) {
+                    handle.dismiss()
+                    showServiceLogEditorDialog(activity, p, prefs, entry, anchor, onChanged)
+                })
+                body.addView(actionButton(activity, p, "Διαγραφή", softDanger = true, bottomMarginDp = 0) {
+                    val prev = entry
+                    prefs.deleteServiceLog(prev.id)
+                    handle.dismiss()
+                    onChanged()
+                    AppSnackbar.show(activity, p, "Διαγράφηκε: ${prev.title}", "Αναίρεση") {
+                        prefs.upsertServiceLog(prev)
+                        onChanged()
+                    }
+                })
+            }
+        )
+    }
+
+    fun showQuickCheckSheet(
+        activity: Activity,
+        p: ThemePalette,
+        prefs: PrefsRepository,
+        kind: String,
+        anchor: View? = null,
+        onChanged: () -> Unit
+    ) {
+        val odo = prefs.getOdometerKm()
+        val today = LocalDate.now().toEpochDay()
+        val title: String
+        val status: MaintenanceStatus
+        val details = ArrayList<String>()
+
+        when (kind) {
+            "oil" -> {
+                title = "Λάδι κινητήρα"
+                val st = prefs.getOilCheckState()
+                val ev = MaintenanceEvaluator.evaluateOilCheck(st, odo)
+                status = ev.status
+                details.add("Έλεγχος κάθε ${MaintenanceEvaluator.formatKmWhole(st.intervalKm)}")
+                ev.remainingKm?.let { rem ->
+                    details.add(
+                        if (rem <= 0.0) "Ώρα για έλεγχο (υπέρβαση ${MaintenanceEvaluator.formatKmWhole(abs(rem))})"
+                        else "Επόμενος έλεγχος σε ${MaintenanceEvaluator.formatKmWhole(rem)}"
+                    )
+                } ?: details.add("Δεν έχει καταχωρηθεί προηγούμενος έλεγχος.")
+                if (st.topUps.isNotEmpty()) {
+                    val burn = ev.litersPer1000Km?.let { " • ${MaintenanceEvaluator.formatLiters(it)} / 1.000 km" } ?: ""
+                    details.add("Συμπληρώματα: ${st.topUps.size} (${MaintenanceEvaluator.formatLiters(ev.totalLitersAdded)})$burn")
+                }
+            }
+            "tires" -> {
+                title = "Ελαστικά"
+                val st = prefs.getTireBatteryState()
+                val ev = MaintenanceEvaluator.evaluateTireBattery(st, odo, today)
+                status = ev.tireStatus
+                ev.tireAgeMonths?.let { details.add("Ηλικία: ${MaintenanceEvaluator.formatMonthsAsYearsMonths(it)} (όριο ${st.tireReplacementMaxYears} έτη)") }
+                ev.tireKmDriven?.let { driven ->
+                    val remTxt = ev.replacementRemainingKm?.let {
+                        if (it <= 0.0) " • Ώρα για νέο σετ" else " • υπόλοιπο ${MaintenanceEvaluator.formatKmWhole(it)}"
+                    } ?: ""
+                    details.add("Σετ: ${MaintenanceEvaluator.formatKmWhole(driven)} / ${MaintenanceEvaluator.formatKmWhole(st.tireReplacementIntervalKm)}$remTxt")
+                }
+                ev.rotationRemainingKm?.let {
+                    details.add(
+                        if (it <= 0.0) "Εναλλαγή μπρος-πίσω: εκπρόθεσμη (${MaintenanceEvaluator.formatKmWhole(abs(it))})"
+                        else "Εναλλαγή μπρος-πίσω: σε ${MaintenanceEvaluator.formatKmWhole(it)}"
+                    )
+                }
+                if (st.tireNote.isNotBlank()) details.add("Τύπος: ${st.tireNote}")
+                if (details.isEmpty()) details.add("Καταχωρήστε το σετ ελαστικών για υπενθυμίσεις.")
+            }
+            "battery" -> {
+                title = "Μπαταρία 12V"
+                val st = prefs.getTireBatteryState()
+                val ev = MaintenanceEvaluator.evaluateTireBattery(st, odo, today)
+                status = ev.batteryStatus
+                if (ev.batteryAgeMonths != null && st.batteryInstallEpochDay != null) {
+                    details.add("Ηλικία: ${MaintenanceEvaluator.formatMonthsAsYearsMonths(ev.batteryAgeMonths)} (${MaintenanceEvaluator.formatDate(st.batteryInstallEpochDay)})")
+                } else {
+                    details.add("Δεν έχει καταχωρηθεί ημερομηνία τοποθέτησης.")
+                }
+                if (st.batteryNote.isNotBlank()) details.add("Τύπος: ${st.batteryNote}")
+            }
+            else -> {
+                title = "Υγραέριο (LPG)"
+                val st = prefs.getLpgTankState()
+                val ev = MaintenanceEvaluator.evaluateLpgTank(st, odo)
+                status = ev.status
+                details.add("Αυτονομία δεξαμενής: ${MaintenanceEvaluator.formatKmWhole(st.rangeKm)}")
+                ev.remainingKm?.let { rem ->
+                    val pct = ev.percentRemaining ?: 0
+                    details.add(
+                        if (rem <= 0.0) "Ώρα για γέμισμα (υπέρβαση ${MaintenanceEvaluator.formatKmWhole(abs(rem))})"
+                        else "Απομένουν περίπου ${MaintenanceEvaluator.formatKmWhole(rem)} ($pct%)"
+                    )
+                } ?: details.add("Πατήστε «Γέμισα φουλ» μετά τον ανεφοδιασμό.")
+            }
         }
 
-        specs.forEachIndexed { idx, (label, value) ->
-            if (idx > 0) {
-                container.addView(UiTheme.horizontalDivider(activity, p))
+        val (statusColor, _) = UiTheme.statusColors(p, status)
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = title,
+            mode = SheetMode.CONTAINER_EXPAND,
+            anchor = anchor,
+            contentBuilder = { body, handle ->
+                body.addView(statusBannerRow(activity, p, statusColor, MaintenanceEvaluator.formatStatusLabel(status)))
+                body.addView(metaBlock(activity, p, details.joinToString("\n")))
+
+                when (kind) {
+                    "oil" -> {
+                        body.addView(actionButton(activity, p, "Έγινε έλεγχος (Εντάξει)", primary = true) {
+                            val prev = prefs.getOilCheckState()
+                            prefs.recordOilCheck(odo.roundToLong().toDouble(), today, null)
+                            AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
+                            AppMotion.confirmHaptic(it)
+                            handle.dismiss()
+                            onChanged()
+                            AppSnackbar.show(activity, p, "Καταχωρήθηκε έλεγχος λαδιού", "Αναίρεση") {
+                                prefs.saveOilCheckState(prev)
+                                onChanged()
+                            }
+                        })
+                        body.addView(actionButton(activity, p, "+ Συμπλήρωμα λαδιού") {
+                            handle.dismiss()
+                            showOilTopUpDialog(activity, p, prefs, anchor, onChanged)
+                        })
+                        body.addView(actionButton(activity, p, "Διάστημα ελέγχου", bottomMarginDp = 0) {
+                            handle.dismiss()
+                            showOilSettingsDialog(activity, p, prefs, anchor, onChanged)
+                        })
+                    }
+                    "tires" -> {
+                        body.addView(actionButton(activity, p, "Νέο σετ ελαστικών", primary = true) {
+                            handle.dismiss()
+                            showNewTireSetDialog(activity, p, prefs, anchor, onChanged)
+                        })
+                        body.addView(actionButton(activity, p, "Εναλλαγή μπρος-πίσω") {
+                            val prev = prefs.getTireBatteryState()
+                            prefs.saveTireBatteryState(prev.copy(tireLastRotationKm = odo.roundToLong().toDouble(), tireNotifiedCycleKey = null))
+                            AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
+                            AppMotion.confirmHaptic(it)
+                            handle.dismiss()
+                            onChanged()
+                            AppSnackbar.show(activity, p, "Καταχωρήθηκε εναλλαγή ελαστικών", "Αναίρεση") {
+                                prefs.saveTireBatteryState(prev)
+                                onChanged()
+                            }
+                        })
+                        body.addView(actionButton(activity, p, "Ρυθμίσεις ελαστικών", bottomMarginDp = 0) {
+                            handle.dismiss()
+                            showTiresSettingsDialog(activity, p, prefs, anchor, onChanged)
+                        })
+                    }
+                    "battery" -> {
+                        body.addView(actionButton(activity, p, "Άλλαξα μπαταρία σήμερα", primary = true) {
+                            val prev = prefs.getTireBatteryState()
+                            prefs.saveTireBatteryState(prev.copy(batteryInstallEpochDay = today, batteryNotifiedCycleKey = null))
+                            AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext, today) }
+                            AppMotion.confirmHaptic(it)
+                            handle.dismiss()
+                            onChanged()
+                            AppSnackbar.show(activity, p, "Καταχωρήθηκε νέα μπαταρία 12V", "Αναίρεση") {
+                                prefs.saveTireBatteryState(prev)
+                                onChanged()
+                            }
+                        })
+                        body.addView(actionButton(activity, p, "Ρυθμίσεις μπαταρίας", bottomMarginDp = 0) {
+                            handle.dismiss()
+                            showBatterySettingsDialog(activity, p, prefs, anchor, onChanged)
+                        })
+                    }
+                    else -> {
+                        body.addView(actionButton(activity, p, "Γέμισα φουλ υγραέριο", primary = true) {
+                            val prev = prefs.getLpgTankState()
+                            prefs.markLpgFilled(odo.roundToLong().toDouble(), today)
+                            AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
+                            AppMotion.confirmHaptic(it)
+                            handle.dismiss()
+                            onChanged()
+                            AppSnackbar.show(activity, p, "Μηδενίστηκε ο μετρητής LPG", "Αναίρεση") {
+                                prefs.saveLpgTankState(prev)
+                                onChanged()
+                            }
+                        })
+                        body.addView(actionButton(activity, p, "Ρυθμίσεις LPG", bottomMarginDp = 0) {
+                            handle.dismiss()
+                            showLpgTankSettingsDialog(activity, p, prefs, anchor, onChanged)
+                        })
+                    }
+                }
             }
-            container.addView(TextView(activity).apply {
-                text = label
-                setTextColor(p.textSecondary)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            })
-            container.addView(TextView(activity).apply {
-                text = value
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // Helpers
+    // -------------------------------------------------------------------------
+
+    private fun recentWorkshopsFromLog(prefs: PrefsRepository): List<String> =
+        prefs.getServiceLog()
+            .map { it.workshop.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase(Locale.ROOT) }
+            .take(8)
+
+    private fun statusBannerRow(activity: Activity, p: ThemePalette, color: Int, text: String): LinearLayout {
+        return LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = bottomMarginLp(activity, 8)
+            addView(UiTheme.statusDot(activity, color, 9))
+            addView(TextView(activity).apply {
+                this.text = text
                 setTextColor(p.textPrimary)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                 typeface = Typeface.DEFAULT_BOLD
-                setPadding(0, UiTheme.dp(activity, 2), 0, UiTheme.dp(activity, 2))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
         }
+    }
 
-        val scroll = ScrollView(activity).apply { addView(container) }
-        UiTheme.dialogBuilder(activity, p)
-            .setTitle("Ανάλυση Διαδρομής")
-            .setView(scroll)
-            .setPositiveButton("Κλείσιμο", null)
-            .show()
+    private fun metaBlock(activity: Activity, p: ThemePalette, text: String): TextView {
+        return TextView(activity).apply {
+            this.text = text
+            setTextColor(p.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setLineSpacing(UiTheme.dp(activity, 3).toFloat(), 1f)
+            setPadding(0, 0, 0, UiTheme.dp(activity, 14))
+        }
+    }
+
+    private fun actionButton(
+        activity: Activity,
+        p: ThemePalette,
+        label: String,
+        primary: Boolean = false,
+        softDanger: Boolean = false,
+        bottomMarginDp: Int = 8,
+        onClick: (View) -> Unit
+    ): View {
+        return UiTheme.createButton(activity, p, label, primary = primary, softDanger = softDanger).apply {
+            layoutParams = bottomMarginLp(activity, bottomMarginDp)
+            setOnClickListener { v -> onClick(v) }
+        }
+    }
+
+    private fun makeSwitchRow(
+        activity: Activity,
+        p: ThemePalette,
+        label: String,
+        initial: Boolean,
+        onToggle: (Boolean) -> Unit
+    ): LinearLayout = makeSwitchRowPair(activity, p, label, initial, onToggle).first
+
+    private fun makeSwitchRowPair(
+        activity: Activity,
+        p: ThemePalette,
+        label: String,
+        initial: Boolean,
+        onToggle: (Boolean) -> Unit
+    ): Pair<LinearLayout, Switch> {
+        val sw = Switch(activity).apply {
+            isChecked = initial
+            UiTheme.styleSwitch(this, p)
+            setOnCheckedChangeListener { v, checked ->
+                AppMotion.tickHaptic(v)
+                onToggle(checked)
+            }
+        }
+        val row = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = UiTheme.dp(activity, 48)
+            setPadding(0, UiTheme.dp(activity, 6), 0, UiTheme.dp(activity, 6))
+            addView(TextView(activity).apply {
+                text = label
+                setTextColor(p.textPrimary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Typeface.DEFAULT_BOLD
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = UiTheme.dp(activity, 8)
+                }
+            })
+            addView(sw)
+        }
+        return row to sw
+    }
+
+    private fun makeSelectableChip(
+        activity: Activity,
+        p: ThemePalette,
+        label: String,
+        selected: Boolean,
+        onClick: () -> Unit
+    ): TextView {
+        return TextView(activity).apply {
+            text = label
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            gravity = Gravity.CENTER
+            maxLines = 1
+            isClickable = true
+            isFocusable = true
+            setPadding(UiTheme.dp(activity, 6), UiTheme.dp(activity, 9), UiTheme.dp(activity, 6), UiTheme.dp(activity, 9))
+            setOnClickListener {
+                AppMotion.tickHaptic(this)
+                onClick()
+            }
+        }.also { styleChip(activity, p, it, selected) }
+    }
+
+    private fun styleChip(activity: Activity, p: ThemePalette, tv: TextView, selected: Boolean) {
+        tv.background = if (selected) {
+            UiTheme.roundedRect(activity, p.accent, 10)
+        } else {
+            UiTheme.roundedRect(activity, p.secondaryBtnBg, 10, p.cardBorder, 1)
+        }
+        tv.setTextColor(if (selected) p.accentText else p.secondaryBtnText)
+        tv.typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+    }
+
+    private fun <T> buildChipGrid(
+        activity: Activity,
+        items: List<T>,
+        columns: Int,
+        buildView: (T) -> View
+    ): LinearLayout {
+        val grid = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = UiTheme.dp(activity, 4)
+                bottomMargin = UiTheme.dp(activity, 6)
+            }
+        }
+        items.chunked(columns).forEach { chunk ->
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = bottomMarginLp(activity, 6)
+            }
+            chunk.forEachIndexed { idx, item ->
+                val v = buildView(item)
+                v.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx < columns - 1) marginEnd = UiTheme.dp(activity, 6)
+                }
+                row.addView(v)
+            }
+            repeat(columns - chunk.size) {
+                row.addView(View(activity).apply { layoutParams = LinearLayout.LayoutParams(0, 0, 1f) })
+            }
+            grid.addView(row)
+        }
+        return grid
     }
 
     private fun datePickerRow(
@@ -2662,11 +2913,10 @@ object AppDialogs {
         val row = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, UiTheme.dp(activity, 4), 0, UiTheme.dp(activity, 4))
+            layoutParams = bottomMarginLp(activity, 8)
         }
         val dateBtn = UiTheme.createButton(
-            activity,
-            p,
+            activity, p,
             current?.let { "Ημ/νία: ${MaintenanceEvaluator.formatDate(it)}" } ?: "Επιλογή ημερομηνίας"
         ).apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -2695,7 +2945,7 @@ object AppDialogs {
     private fun pickDate(
         activity: Activity,
         initialEpochDay: Long?,
-        p: ThemePalette = UiTheme.palette(activity),
+        p: ThemePalette,
         onPicked: (Long) -> Unit
     ) {
         val initial = initialEpochDay?.let { LocalDate.ofEpochDay(it) } ?: LocalDate.now()
@@ -2705,597 +2955,10 @@ object AppDialogs {
             android.R.style.Theme_DeviceDefault_Light_Dialog_Alert
         }
         DatePickerDialog(
-            activity,
-            themeRes,
-            { _, year, monthZero, day ->
-                onPicked(LocalDate.of(year, monthZero + 1, day).toEpochDay())
-            },
-            initial.year,
-            initial.monthValue - 1,
-            initial.dayOfMonth
+            activity, themeRes,
+            { _, year, monthZero, day -> onPicked(LocalDate.of(year, monthZero + 1, day).toEpochDay()) },
+            initial.year, initial.monthValue - 1, initial.dayOfMonth
         ).show()
-    }
-
-    private fun dialogVerticalContainer(activity: Activity): LinearLayout {
-        return LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            val pad = UiTheme.dp(activity, 20)
-            setPadding(pad, UiTheme.dp(activity, 10), pad, UiTheme.dp(activity, 8))
-        }
-    }
-
-    fun showUpdateAvailableDialog(
-        activity: Activity,
-        p: ThemePalette,
-        prefs: PrefsRepository,
-        release: GitHubReleaseInfo,
-        allowSkip: Boolean
-    ) {
-        if (activity.isFinishing || activity.isDestroyed) return
-        val container = dialogVerticalContainer(activity)
-        val channel = AppUpdater.currentChannel()
-
-        val headerRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = UiTheme.dp(activity, 8)
-            }
-        }
-        headerRow.addView(TextView(activity).apply {
-            text = "v${BuildConfig.VERSION_NAME} → ${release.tagName}"
-            setTextColor(p.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-            typeface = Typeface.DEFAULT_BOLD
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        headerRow.addView(
-            UiTheme.createBadge(activity, channel.label, p.accent, p.accentSoftBg)
-        )
-        container.addView(headerRow)
-
-        container.addView(TextView(activity).apply {
-            text = "${release.apkName} • ${AppUpdater.formatFileSize(release.apkSizeBytes)}"
-            setTextColor(p.textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            setPadding(0, 0, 0, UiTheme.dp(activity, 8))
-        })
-
-        val cleanNotes = release.notes
-            .replace(Regex("""<!--[\s\S]*?-->"""), "")
-            .trim()
-            .ifBlank { "Νέα έκδοση διαθέσιμη στο GitHub." }
-        container.addView(TextView(activity).apply {
-            text = cleanNotes
-            setTextColor(p.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            setLineSpacing(UiTheme.dp(activity, 2).toFloat(), 1f)
-            background = UiTheme.roundedRect(activity, p.bg, 10, p.cardBorder, 1)
-            val pad = UiTheme.dp(activity, 12)
-            setPadding(pad, pad, pad, pad)
-        })
-
-        val scroll = ScrollView(activity).apply { addView(container) }
-        val builder = UiTheme.dialogBuilder(activity, p)
-            .setTitle("Διαθέσιμη ενημέρωση")
-            .setView(scroll)
-            .setPositiveButton("Λήψη & Εγκατάσταση", null)
-            .setNeutralButton("Άνοιγμα στο GitHub") { _, _ ->
-                if (release.htmlUrl.startsWith("https://")) {
-                    try {
-                        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.htmlUrl)))
-                    } catch (_: Throwable) {
-                        Toast.makeText(activity, "Δεν άνοιξε ο browser.", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-            .setNegativeButton(if (allowSkip) "Παράλειψη" else "Αργότερα") { _, _ ->
-                if (allowSkip) {
-                    prefs.setSkippedUpdateTag(release.tagName)
-                }
-            }
-
-        val dialog = builder.create()
-        dialog.show()
-
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val canInstall = try {
-                activity.packageManager.canRequestPackageInstalls()
-            } catch (_: Throwable) {
-                true
-            }
-            if (!canInstall) {
-                UiTheme.dialogBuilder(activity, p)
-                    .setTitle("Άδεια εγκατάστασης ενημερώσεων")
-                    .setMessage(
-                        "Για αυτόματη εγκατάσταση από το GitHub, ενεργοποιήστε το «Να επιτρέπεται από αυτή την πηγή» " +
-                            "για το ${activity.getString(R.string.app_name)} και πατήστε ξανά «Λήψη & Εγκατάσταση»."
-                    )
-                    .setPositiveButton("Ρυθμίσεις") { _, _ ->
-                        try {
-                            activity.startActivity(
-                                Intent(
-                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                    Uri.parse("package:${activity.packageName}")
-                                )
-                            )
-                        } catch (_: Throwable) {
-                            Toast.makeText(activity, "Ανοίξτε τις Ρυθμίσεις εφαρμογής.", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                    .setNegativeButton("Ακύρωση", null)
-                    .show()
-                return@setOnClickListener
-            }
-
-            dialog.dismiss()
-            startUpdateDownloadWithProgress(activity, p, release)
-        }
-    }
-
-    private fun startUpdateDownloadWithProgress(
-        activity: Activity,
-        p: ThemePalette,
-        release: GitHubReleaseInfo
-    ) {
-        val box = dialogVerticalContainer(activity)
-        val statusText = TextView(activity).apply {
-            text = "Λήψη ${release.tagName}… 0%"
-            setTextColor(p.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setPadding(0, 0, 0, UiTheme.dp(activity, 10))
-        }
-        val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 0
-            isIndeterminate = false
-        }
-        box.addView(statusText)
-        box.addView(bar)
-
-        val progressDialog = UiTheme.dialogBuilder(activity, p)
-            .setTitle("Λήψη ενημέρωσης")
-            .setView(box)
-            .setCancelable(false)
-            .create()
-        progressDialog.show()
-
-        AppUpdater.downloadAndInstallApk(
-            context = activity,
-            release = release,
-            onProgress = { pct ->
-                if (!activity.isFinishing && !activity.isDestroyed && progressDialog.isShowing) {
-                    bar.progress = pct
-                    statusText.text = "Λήψη ${release.tagName}… $pct%"
-                }
-            },
-            onComplete = { ok, errorMsg ->
-                if (!activity.isFinishing && !activity.isDestroyed) {
-                    try {
-                        progressDialog.dismiss()
-                    } catch (_: Throwable) {
-                    }
-                    if (!ok) {
-                        Toast.makeText(
-                            activity,
-                            errorMsg ?: "Αποτυχία λήψης ενημέρωσης.",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                }
-            }
-        )
-    }
-
-    fun showMaintenanceItemActionsDialog(
-        activity: Activity,
-        p: ThemePalette,
-        prefs: PrefsRepository,
-        eval: ItemEvaluation,
-        onChanged: () -> Unit
-    ) {
-        val (statusColor, _) = UiTheme.statusColors(p, eval.status)
-        val container = dialogVerticalContainer(activity)
-
-        val statusRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = UiTheme.dp(activity, 8)
-            }
-        }
-        statusRow.addView(UiTheme.statusDot(activity, statusColor, 9))
-        statusRow.addView(TextView(activity).apply {
-            text = "${MaintenanceEvaluator.formatStatusLabel(eval.status)} • ${MaintenanceEvaluator.formatRemainingDetails(eval)}"
-            setTextColor(if (eval.status == MaintenanceStatus.OK || eval.status == MaintenanceStatus.UNKNOWN) p.textPrimary else statusColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            typeface = Typeface.DEFAULT_BOLD
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        container.addView(statusRow)
-
-        container.addView(TextView(activity).apply {
-            text = "${MaintenanceEvaluator.formatInterval(eval.item)}\n${MaintenanceEvaluator.formatLastDone(eval.item)}"
-            setTextColor(p.textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setLineSpacing(UiTheme.dp(activity, 3).toFloat(), 1f)
-            setPadding(0, 0, 0, UiTheme.dp(activity, 14))
-        })
-
-        val dialog = UiTheme.dialogBuilder(activity, p)
-            .setTitle(eval.item.name)
-            .setView(ScrollView(activity).apply { addView(container) })
-            .setNegativeButton("Κλείσιμο", null)
-            .create()
-
-        container.addView(UiTheme.createButton(activity, p, "Καταχώρηση ως «Έγινε»", primary = true).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = UiTheme.dp(activity, 8) }
-            setOnClickListener {
-                dialog.dismiss()
-                showMarkDoneDialog(activity, p, prefs, eval.item, onChanged)
-            }
-        })
-        container.addView(UiTheme.createButton(activity, p, "Επεξεργασία εργασίας").apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = UiTheme.dp(activity, 8) }
-            setOnClickListener {
-                dialog.dismiss()
-                showItemEditorDialog(activity, p, prefs, eval.item, onChanged)
-            }
-        })
-        container.addView(UiTheme.createButton(activity, p, "Διαγραφή", softDanger = true).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            setOnClickListener {
-                dialog.dismiss()
-                UiTheme.dialogBuilder(activity, p)
-                    .setTitle("Διαγραφή εργασίας")
-                    .setMessage("Να διαγραφεί η συντήρηση «${eval.item.name}»;")
-                    .setPositiveButton("Διαγραφή") { _, _ ->
-                        prefs.deleteItem(eval.item.id)
-                        AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
-                        onChanged()
-                    }
-                    .setNegativeButton("Ακύρωση", null)
-                    .show()
-            }
-        })
-        dialog.show()
-    }
-
-    fun showDocumentActionsDialog(
-        activity: Activity,
-        p: ThemePalette,
-        prefs: PrefsRepository,
-        eval: DocumentEvaluation,
-        onChanged: () -> Unit
-    ) {
-        val (statusColor, _) = UiTheme.statusColors(p, eval.status)
-        val container = dialogVerticalContainer(activity)
-
-        val statusRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = UiTheme.dp(activity, 8) }
-        }
-        statusRow.addView(UiTheme.statusDot(activity, statusColor, 9))
-        statusRow.addView(TextView(activity).apply {
-            text = "${MaintenanceEvaluator.formatStatusLabel(eval.status)} • ${MaintenanceEvaluator.formatDocumentRemaining(eval)}"
-            setTextColor(if (eval.status == MaintenanceStatus.OK || eval.status == MaintenanceStatus.UNKNOWN) p.textPrimary else statusColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            typeface = Typeface.DEFAULT_BOLD
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        container.addView(statusRow)
-
-        val metaLines = ArrayList<String>()
-        eval.document.expiryEpochDay?.let { metaLines.add("Λήξη: ${MaintenanceEvaluator.formatDate(it)}") }
-        eval.document.renewalMonths?.let { metaLines.add("Ανανέωση κάθε $it μήνες") }
-        if (eval.document.note.isNotBlank()) metaLines.add(eval.document.note)
-        if (metaLines.isNotEmpty()) {
-            container.addView(TextView(activity).apply {
-                text = metaLines.joinToString("\n")
-                setTextColor(p.textSecondary)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                setLineSpacing(UiTheme.dp(activity, 3).toFloat(), 1f)
-                setPadding(0, 0, 0, UiTheme.dp(activity, 14))
-            })
-        }
-
-        val dialog = UiTheme.dialogBuilder(activity, p)
-            .setTitle(eval.document.name)
-            .setView(ScrollView(activity).apply { addView(container) })
-            .setNegativeButton("Κλείσιμο", null)
-            .create()
-
-        container.addView(UiTheme.createButton(activity, p, "Ανανεώθηκε", primary = true).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = UiTheme.dp(activity, 8) }
-            setOnClickListener {
-                dialog.dismiss()
-                showRenewDocumentDialog(activity, p, prefs, eval.document, onChanged)
-            }
-        })
-        container.addView(UiTheme.createButton(activity, p, "Επεξεργασία εγγράφου").apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = UiTheme.dp(activity, 8) }
-            setOnClickListener {
-                dialog.dismiss()
-                showDocumentEditorDialog(activity, p, prefs, eval.document, onChanged)
-            }
-        })
-        container.addView(UiTheme.createButton(activity, p, "Διαγραφή", softDanger = true).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            setOnClickListener {
-                dialog.dismiss()
-                UiTheme.dialogBuilder(activity, p)
-                    .setTitle("Διαγραφή εγγράφου")
-                    .setMessage("Να διαγραφεί το έγγραφο «${eval.document.name}»;")
-                    .setPositiveButton("Διαγραφή") { _, _ ->
-                        prefs.deleteDocument(eval.document.id)
-                        AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
-                        onChanged()
-                    }
-                    .setNegativeButton("Ακύρωση", null)
-                    .show()
-            }
-        })
-        dialog.show()
-    }
-
-    fun showServiceLogActionsDialog(
-        activity: Activity,
-        p: ThemePalette,
-        prefs: PrefsRepository,
-        entry: ServiceLogEntry,
-        onChanged: () -> Unit
-    ) {
-        val container = dialogVerticalContainer(activity)
-        val lines = ArrayList<String>()
-        lines.add("Ημερομηνία: ${MaintenanceEvaluator.formatDate(entry.epochDay)}")
-        lines.add("Οδόμετρο: ${MaintenanceEvaluator.formatKmWhole(entry.odometerKm)}")
-        entry.costEur?.let { lines.add("Κόστος: ${MaintenanceEvaluator.formatEur(it)}") }
-        if (entry.workshop.isNotBlank()) lines.add("Συνεργείο: ${entry.workshop}")
-        if (entry.note.isNotBlank()) lines.add("Σημειώσεις: ${entry.note}")
-
-        container.addView(TextView(activity).apply {
-            text = lines.joinToString("\n")
-            setTextColor(p.textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            setLineSpacing(UiTheme.dp(activity, 3).toFloat(), 1f)
-            setPadding(0, 0, 0, UiTheme.dp(activity, 14))
-        })
-
-        val dialog = UiTheme.dialogBuilder(activity, p)
-            .setTitle(entry.title)
-            .setView(ScrollView(activity).apply { addView(container) })
-            .setNegativeButton("Κλείσιμο", null)
-            .create()
-
-        container.addView(UiTheme.createButton(activity, p, "Επεξεργασία καταχώρησης", primary = true).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = UiTheme.dp(activity, 8) }
-            setOnClickListener {
-                dialog.dismiss()
-                showServiceLogEditorDialog(activity, p, prefs, entry, onChanged)
-            }
-        })
-        container.addView(UiTheme.createButton(activity, p, "Διαγραφή", softDanger = true).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            setOnClickListener {
-                dialog.dismiss()
-                UiTheme.dialogBuilder(activity, p)
-                    .setTitle("Διαγραφή καταχώρησης")
-                    .setMessage("Να διαγραφεί η καταχώρηση «${entry.title}»;")
-                    .setPositiveButton("Διαγραφή") { _, _ ->
-                        prefs.deleteServiceLog(entry.id)
-                        onChanged()
-                    }
-                    .setNegativeButton("Ακύρωση", null)
-                    .show()
-            }
-        })
-        dialog.show()
-    }
-
-    fun showQuickCheckSheet(
-        activity: Activity,
-        p: ThemePalette,
-        prefs: PrefsRepository,
-        kind: String,
-        onChanged: () -> Unit
-    ) {
-        val odo = prefs.getOdometerKm()
-        val today = LocalDate.now().toEpochDay()
-        val container = dialogVerticalContainer(activity)
-        val title: String
-        val status: MaintenanceStatus
-        val details = ArrayList<String>()
-
-        when (kind) {
-            "oil" -> {
-                title = "Λάδι κινητήρα"
-                val st = prefs.getOilCheckState()
-                val ev = MaintenanceEvaluator.evaluateOilCheck(st, odo)
-                status = ev.status
-                details.add("Έλεγχος κάθε ${MaintenanceEvaluator.formatKmWhole(st.intervalKm)}")
-                ev.remainingKm?.let { rem ->
-                    details.add(
-                        if (rem <= 0.0) "Ώρα για έλεγχο (υπέρβαση ${MaintenanceEvaluator.formatKmWhole(kotlin.math.abs(rem))})"
-                        else "Επόμενος έλεγχος σε ${MaintenanceEvaluator.formatKmWhole(rem)}"
-                    )
-                } ?: details.add("Δεν έχει καταχωρηθεί προηγούμενος έλεγχος.")
-                if (st.topUps.isNotEmpty()) {
-                    val burn = ev.litersPer1000Km?.let { " • ${MaintenanceEvaluator.formatLiters(it)} / 1.000 km" } ?: ""
-                    details.add("Συμπληρώματα: ${st.topUps.size} (${MaintenanceEvaluator.formatLiters(ev.totalLitersAdded)})$burn")
-                }
-            }
-            "tires" -> {
-                title = "Ελαστικά"
-                val st = prefs.getTireBatteryState()
-                val ev = MaintenanceEvaluator.evaluateTireBattery(st, odo, today)
-                status = ev.tireStatus
-                ev.tireAgeMonths?.let { details.add("Ηλικία: ${MaintenanceEvaluator.formatMonthsAsYearsMonths(it)} (όριο ${st.tireReplacementMaxYears} έτη)") }
-                ev.tireKmDriven?.let { driven ->
-                    val remTxt = ev.replacementRemainingKm?.let {
-                        if (it <= 0.0) " • Ώρα για νέο σετ" else " • υπόλοιπο ${MaintenanceEvaluator.formatKmWhole(it)}"
-                    } ?: ""
-                    details.add("Χιλιόμετρα σετ: ${MaintenanceEvaluator.formatKmWhole(driven)} / ${MaintenanceEvaluator.formatKmWhole(st.tireReplacementIntervalKm)}$remTxt")
-                }
-                ev.rotationRemainingKm?.let {
-                    details.add(
-                        if (it <= 0.0) "Εναλλαγή μπρος-πίσω: εκπρόθεσμη (${MaintenanceEvaluator.formatKmWhole(kotlin.math.abs(it))})"
-                        else "Εναλλαγή μπρος-πίσω: σε ${MaintenanceEvaluator.formatKmWhole(it)}"
-                    )
-                }
-                if (st.tireNote.isNotBlank()) details.add("Τύπος: ${st.tireNote}")
-                if (details.isEmpty()) details.add("Καταχωρήστε το σετ ελαστικών για υπενθυμίσεις.")
-            }
-            "battery" -> {
-                title = "Μπαταρία 12V"
-                val st = prefs.getTireBatteryState()
-                val ev = MaintenanceEvaluator.evaluateTireBattery(st, odo, today)
-                status = ev.batteryStatus
-                if (ev.batteryAgeMonths != null && st.batteryInstallEpochDay != null) {
-                    details.add("Ηλικία: ${MaintenanceEvaluator.formatMonthsAsYearsMonths(ev.batteryAgeMonths)} (${MaintenanceEvaluator.formatDate(st.batteryInstallEpochDay)})")
-                    details.add("Συνιστώμενος έλεγχος στα 3,5–4 έτη")
-                } else {
-                    details.add("Δεν έχει καταχωρηθεί ημερομηνία τοποθέτησης.")
-                }
-                if (st.batteryNote.isNotBlank()) details.add("Τύπος: ${st.batteryNote}")
-            }
-            else -> {
-                title = "Υγραέριο (LPG)"
-                val st = prefs.getLpgTankState()
-                val ev = MaintenanceEvaluator.evaluateLpgTank(st, odo)
-                status = ev.status
-                details.add("Αυτονομία δεξαμενής: ${MaintenanceEvaluator.formatKmWhole(st.rangeKm)}")
-                ev.remainingKm?.let { rem ->
-                    val pct = ev.percentRemaining ?: 0
-                    details.add(
-                        if (rem <= 0.0) "Ώρα για γέμισμα (υπέρβαση ${MaintenanceEvaluator.formatKmWhole(kotlin.math.abs(rem))})"
-                        else "Απομένουν περίπου ${MaintenanceEvaluator.formatKmWhole(rem)} ($pct%)"
-                    )
-                } ?: details.add("Πατήστε «Γέμισα φουλ» μετά τον ανεφοδιασμό.")
-            }
-        }
-
-        val (statusColor, _) = UiTheme.statusColors(p, status)
-        val statusRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = UiTheme.dp(activity, 8) }
-        }
-        statusRow.addView(UiTheme.statusDot(activity, statusColor, 9))
-        statusRow.addView(TextView(activity).apply {
-            text = MaintenanceEvaluator.formatStatusLabel(status)
-            setTextColor(if (status == MaintenanceStatus.OK || status == MaintenanceStatus.UNKNOWN) p.textPrimary else statusColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.DEFAULT_BOLD
-        })
-        container.addView(statusRow)
-
-        container.addView(TextView(activity).apply {
-            text = details.joinToString("\n")
-            setTextColor(p.textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            setLineSpacing(UiTheme.dp(activity, 3).toFloat(), 1f)
-            setPadding(0, 0, 0, UiTheme.dp(activity, 14))
-        })
-
-        val dialog = UiTheme.dialogBuilder(activity, p)
-            .setTitle(title)
-            .setView(ScrollView(activity).apply { addView(container) })
-            .setNegativeButton("Κλείσιμο", null)
-            .create()
-
-        fun addActionBtn(label: String, primary: Boolean = false, onClick: () -> Unit) {
-            container.addView(UiTheme.createButton(activity, p, label, primary = primary).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = UiTheme.dp(activity, 8) }
-                setOnClickListener {
-                    dialog.dismiss()
-                    onClick()
-                }
-            })
-        }
-
-        when (kind) {
-            "oil" -> {
-                addActionBtn("Έγινε έλεγχος (Εντάξει)", primary = true) {
-                    prefs.recordOilCheck(odo.roundToLong().toDouble(), today, null)
-                    AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
-                    Toast.makeText(activity, "Καταχωρήθηκε έλεγχος λαδιού.", Toast.LENGTH_SHORT).show()
-                    onChanged()
-                }
-                addActionBtn("+ Συμπλήρωμα λαδιού") { showOilTopUpDialog(activity, p, prefs, onChanged) }
-                addActionBtn("Διάστημα ελέγχου") { showOilSettingsDialog(activity, p, prefs, onChanged) }
-            }
-            "tires" -> {
-                addActionBtn("Νέο σετ ελαστικών", primary = true) { showNewTireSetDialog(activity, p, prefs, onChanged) }
-                addActionBtn("Εναλλαγή μπρος-πίσω") {
-                    val curr = prefs.getTireBatteryState()
-                    prefs.saveTireBatteryState(curr.copy(tireLastRotationKm = odo.roundToLong().toDouble(), tireNotifiedCycleKey = null))
-                    AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
-                    Toast.makeText(activity, "Καταχωρήθηκε εναλλαγή ελαστικών.", Toast.LENGTH_SHORT).show()
-                    onChanged()
-                }
-                addActionBtn("Ρυθμίσεις ελαστικών") { showTiresSettingsDialog(activity, p, prefs, onChanged) }
-            }
-            "battery" -> {
-                addActionBtn("Άλλαξα μπαταρία σήμερα", primary = true) {
-                    val curr = prefs.getTireBatteryState()
-                    prefs.saveTireBatteryState(curr.copy(batteryInstallEpochDay = today, batteryNotifiedCycleKey = null))
-                    AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext, today) }
-                    Toast.makeText(activity, "Καταχωρήθηκε νέα μπαταρία 12V.", Toast.LENGTH_SHORT).show()
-                    onChanged()
-                }
-                addActionBtn("Ρυθμίσεις μπαταρίας") { showBatterySettingsDialog(activity, p, prefs, onChanged) }
-            }
-            else -> {
-                addActionBtn("Γέμισα φουλ υγραέριο", primary = true) {
-                    prefs.markLpgFilled(odo.roundToLong().toDouble(), today)
-                    AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(activity.applicationContext) }
-                    Toast.makeText(activity, "Μηδενίστηκε ο μετρητής υγραερίου!", Toast.LENGTH_SHORT).show()
-                    onChanged()
-                }
-                addActionBtn("Ρυθμίσεις LPG") { showLpgTankSettingsDialog(activity, p, prefs, onChanged) }
-            }
-        }
-        dialog.show()
     }
 
     private fun fieldLabel(activity: Activity, p: ThemePalette, label: String): TextView {
@@ -3303,41 +2966,23 @@ object AppDialogs {
             text = label
             setTextColor(p.textSecondary)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            setPadding(0, UiTheme.dp(activity, 8), 0, UiTheme.dp(activity, 2))
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, UiTheme.dp(activity, 10), 0, UiTheme.dp(activity, 4))
         }
     }
 
-    private fun paddedContainer(activity: Activity, child: View): View {
-        val box = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            val p = UiTheme.dp(activity, 20)
-            setPadding(p, UiTheme.dp(activity, 8), p, 0)
+    private fun footerBtnLp(activity: Activity, marginEndDp: Int = 0): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            if (marginEndDp > 0) marginEnd = UiTheme.dp(activity, marginEndDp)
         }
-        box.addView(child)
-        return box
-    }
 
-    private fun parseWholeKm(raw: String?): Double? {
-        val cleaned = raw?.trim()?.replace(" ", "")?.replace(".", "")?.replace(',', '.') ?: return null
-        if (cleaned.isEmpty()) return null
-        val parsed = cleaned.toDoubleOrNull() ?: return null
-        if (parsed < 0.0 || parsed.isNaN() || parsed.isInfinite()) return null
-        return parsed.roundToLong().toDouble()
-    }
+    private fun bottomMarginLp(activity: Activity, dp: Int): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            if (dp > 0) bottomMargin = UiTheme.dp(activity, dp)
+        }
 
-    private fun parseOptionalDecimal(raw: String?): Double? {
-        val cleaned = raw?.trim()?.replace(" ", "")?.replace(',', '.') ?: return null
-        if (cleaned.isEmpty()) return null
-        val parsed = cleaned.toDoubleOrNull() ?: return null
-        return if (parsed >= 0.0 && !parsed.isNaN() && !parsed.isInfinite()) parsed else null
-    }
-
-    private fun parseOptionalPositiveInt(raw: String?): Int? {
-        val trimmed = raw?.trim().orEmpty()
-        if (trimmed.isEmpty()) return null
-        val v = trimmed.toIntOrNull() ?: return INVALID_INT
-        return if (v > 0) v else INVALID_INT
-    }
-
-    private const val INVALID_INT = -1
+    private fun topMarginLp(activity: Activity, dp: Int): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            if (dp > 0) topMargin = UiTheme.dp(activity, dp)
+        }
 }

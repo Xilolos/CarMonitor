@@ -20,7 +20,7 @@ class MaintenanceEvaluatorTest {
     @Test
     fun petrolLpgDefaultsAndDocumentsMatchSchedule() {
         val defaults = DefaultMaintenanceItems.forVehicle(FuelType.PETROL_LPG, TimingType.CHAIN)
-        assertEquals(12, defaults.size)
+        assertEquals(13, defaults.size)
 
         val oil = defaults.first { it.id == "engine_oil" }
         assertEquals(15_000, oil.intervalKm)
@@ -42,11 +42,13 @@ class MaintenanceEvaluatorTest {
         assertEquals(35_000, valves.intervalKm)
         assertEquals(36, valves.intervalMonths)
 
+        val lpgTank = defaults.first { it.id == "lpg_tank" }
+        assertNull(lpgTank.intervalKm)
+        assertEquals(120, lpgTank.intervalMonths)
+
         val docs = DefaultDocuments.forVehicle(FuelType.PETROL_LPG)
-        assertEquals(5, docs.size)
-        val lpgTank = docs.first { it.id == "lpg_tank" }
-        assertEquals(120, lpgTank.renewalMonths)
-        assertEquals(90, lpgTank.leadDays)
+        assertEquals(4, docs.size)
+        assertTrue(docs.none { it.id == "lpg_tank" })
     }
 
     @Test
@@ -895,5 +897,71 @@ class MaintenanceEvaluatorTest {
             sdkInt = 34
         )
         assertTrue(allGranted.contains("Android"))
+    }
+
+    @Test
+    fun customCheckEvaluationSortingAndAlertDedupe() {
+        val today = LocalDate.of(2026, 12, 25).toEpochDay()
+        val odo = 150_000.0
+
+        val unknown = CustomCheckItem("u1", "Υαλοκαθαριστήρες", intervalDays = 30)
+        val okCheck = CustomCheckItem(
+            id = "ok1",
+            name = "Πίεση ελαστικών",
+            intervalDays = 30,
+            lastCheckEpochDay = today - 5L
+        )
+        val soonCheck = CustomCheckItem(
+            id = "s1",
+            name = "Ψυκτικό",
+            intervalKm = 2000,
+            intervalDays = 60,
+            lastCheckKm = 148_250.0,
+            lastCheckEpochDay = today - 10L
+        )
+        val overdueCheck = CustomCheckItem(
+            id = "o1",
+            name = "Υγρά φρένων",
+            intervalKm = 5000,
+            lastCheckKm = 144_900.0
+        )
+
+        assertEquals(MaintenanceStatus.UNKNOWN, MaintenanceEvaluator.evaluateCustomCheck(unknown, odo, today).status)
+        assertEquals(MaintenanceStatus.OK, MaintenanceEvaluator.evaluateCustomCheck(okCheck, odo, today).status)
+
+        val soonEval = MaintenanceEvaluator.evaluateCustomCheck(soonCheck, odo, today)
+        assertEquals(MaintenanceStatus.SOON, soonEval.status)
+        assertEquals(250.0, soonEval.remainingKm!!, 1e-6)
+        assertEquals(CycleAlertAction.NOTIFY_SOON, MaintenanceChecker.decideCustomCheckAction(soonCheck, soonEval))
+        val soonNotified = soonCheck.copy(notifiedSoonCycleKey = soonCheck.cycleKey())
+        assertEquals(CycleAlertAction.NO_OP, MaintenanceChecker.decideCustomCheckAction(soonNotified, soonEval))
+
+        val overdueEval = MaintenanceEvaluator.evaluateCustomCheck(overdueCheck, odo, today)
+        assertEquals(MaintenanceStatus.OVERDUE, overdueEval.status)
+        assertEquals(-100.0, overdueEval.remainingKm!!, 1e-6)
+        assertEquals(CycleAlertAction.NOTIFY_OVERDUE, MaintenanceChecker.decideCustomCheckAction(overdueCheck, overdueEval))
+        val overdueCleared = overdueCheck.copy(lastCheckKm = odo, notifiedSoonCycleKey = "old", notifiedOverdueCycleKey = "old")
+        val clearedEval = MaintenanceEvaluator.evaluateCustomCheck(overdueCleared, odo, today)
+        assertEquals(MaintenanceStatus.OK, clearedEval.status)
+        assertEquals(CycleAlertAction.CLEAR_NOTIFIED, MaintenanceChecker.decideCustomCheckAction(overdueCleared, clearedEval))
+
+        val sorted = MaintenanceEvaluator.evaluateCustomChecksSorted(
+            listOf(unknown, okCheck, soonCheck, overdueCheck), odo, today
+        )
+        assertEquals(listOf("o1", "s1", "ok1", "u1"), sorted.map { it.check.id })
+    }
+
+    @Test
+    fun lpgTankMaintenanceItem10YearDateEvaluation() {
+        val lastInstalled = LocalDate.of(2016, 12, 20).toEpochDay()
+        val lpgTank = MaintenanceItem("lpg_tank", "Δεξαμενή υγραερίου (10ετία)", null, 120, null, lastInstalled, null)
+        val okEval = MaintenanceEvaluator.evaluate(lpgTank, 150_000.0, LocalDate.of(2026, 6, 1).toEpochDay(), 1000)
+        assertEquals(MaintenanceStatus.OK, okEval.status)
+
+        val soonEval = MaintenanceEvaluator.evaluate(lpgTank, 150_000.0, LocalDate.of(2026, 12, 1).toEpochDay(), 1000)
+        assertEquals(MaintenanceStatus.SOON, soonEval.status)
+
+        val overdueEval = MaintenanceEvaluator.evaluate(lpgTank, 150_000.0, LocalDate.of(2026, 12, 25).toEpochDay(), 1000)
+        assertEquals(MaintenanceStatus.OVERDUE, overdueEval.status)
     }
 }

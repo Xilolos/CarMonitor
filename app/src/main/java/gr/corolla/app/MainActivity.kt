@@ -33,6 +33,7 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -48,7 +49,6 @@ class MainActivity : Activity(), TrackingState.Listener {
 
     private data class NavTabView(
         val container: LinearLayout,
-        val indicator: View,
         val icon: ImageView,
         val label: TextView
     )
@@ -62,7 +62,9 @@ class MainActivity : Activity(), TrackingState.Listener {
     private lateinit var mainScroll: ScrollView
     private lateinit var settingsScroll: ScrollView
     private lateinit var bottomDivider: View
-    private lateinit var bottomBar: LinearLayout
+    private lateinit var bottomBar: FrameLayout
+    private lateinit var navIndicatorPill: View
+    private lateinit var snackbarHost: FrameLayout
 
     private lateinit var tabHome: LinearLayout
     private lateinit var tabMaintenance: LinearLayout
@@ -179,8 +181,8 @@ class MainActivity : Activity(), TrackingState.Listener {
 
         setContentView(buildRootLayout())
         configureSystemBars()
-        selectTab(currentTab)
-        applySettingsVisibility()
+        selectTab(currentTab, animate = false)
+        applySettingsVisibility(animate = false)
         refreshAllUi()
         handleAutoStartIntent(intent)
 
@@ -417,9 +419,16 @@ class MainActivity : Activity(), TrackingState.Listener {
     // -------------------------------------------------------------------------
 
     private fun buildRootLayout(): View {
+        val rootFrame = FrameLayout(this).apply {
+            setBackgroundColor(palette.bg)
+        }
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(palette.bg)
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
         }
 
         mainHeader = buildMainHeader()
@@ -484,7 +493,20 @@ class MainActivity : Activity(), TrackingState.Listener {
         settingsHost.setPadding(sidePad, topPad, sidePad, UiTheme.dp(this, 28))
         bottomBar.setPadding(UiTheme.dp(this, 6), UiTheme.dp(this, 4), UiTheme.dp(this, 6), UiTheme.dp(this, 6))
 
-        outer.setOnApplyWindowInsetsListener { _, insets ->
+        snackbarHost = FrameLayout(this).apply {
+            tag = AppSnackbar.HOST_TAG
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            ).apply {
+                marginStart = sidePad
+                marginEnd = sidePad
+                bottomMargin = UiTheme.dp(this@MainActivity, 72)
+            }
+        }
+
+        rootFrame.setOnApplyWindowInsetsListener { _, insets ->
             val topInset: Int
             val bottomInset: Int
             val leftInset: Int
@@ -507,6 +529,12 @@ class MainActivity : Activity(), TrackingState.Listener {
             contentHost.setPadding(sidePad + leftInset, topPad, sidePad + rightInset, UiTheme.dp(this, 24))
             settingsHost.setPadding(sidePad + leftInset, topPad, sidePad + rightInset, UiTheme.dp(this, 28) + bottomInset)
             bottomBar.setPadding(UiTheme.dp(this, 6) + leftInset, UiTheme.dp(this, 4), UiTheme.dp(this, 6) + rightInset, UiTheme.dp(this, 6) + bottomInset)
+            (snackbarHost.layoutParams as FrameLayout.LayoutParams).apply {
+                marginStart = sidePad + leftInset
+                marginEnd = sidePad + rightInset
+                bottomMargin = UiTheme.dp(this@MainActivity, if (isSettingsOpen) 16 else 72) + bottomInset
+            }
+            snackbarHost.requestLayout()
             insets
         }
 
@@ -517,7 +545,9 @@ class MainActivity : Activity(), TrackingState.Listener {
         outer.addView(settingsScroll)
         outer.addView(bottomDivider)
         outer.addView(bottomBar)
-        return outer
+        rootFrame.addView(outer)
+        rootFrame.addView(snackbarHost)
+        return rootFrame
     }
 
     private fun buildMainHeader(): LinearLayout {
@@ -536,13 +566,14 @@ class MainActivity : Activity(), TrackingState.Listener {
             background = UiTheme.rippleBg(this@MainActivity, Color.TRANSPARENT, 10)
             setPadding(UiTheme.dp(this@MainActivity, 2), UiTheme.dp(this@MainActivity, 6), UiTheme.dp(this@MainActivity, 8), UiTheme.dp(this@MainActivity, 6))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener {
+            setOnClickListener { v ->
                 AppDialogs.showVehicleInfoDialog(
                     activity = this@MainActivity,
                     p = palette,
                     prefs = prefs,
+                    anchor = v,
                     onVehicleChanged = { refreshAllUi() },
-                    onOpenAppearance = { openAppearanceDialog() }
+                    onOpenAppearance = { openAppearanceDialog(v) }
                 )
             }
         }
@@ -640,10 +671,24 @@ class MainActivity : Activity(), TrackingState.Listener {
         return header
     }
 
-    private fun buildBottomBar(): LinearLayout {
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+    private fun buildBottomBar(): FrameLayout {
+        val bar = FrameLayout(this).apply {
             setBackgroundColor(palette.navBarBg)
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        navIndicatorPill = View(this).apply {
+            background = UiTheme.roundedRect(this@MainActivity, palette.accent, 2)
+            layoutParams = FrameLayout.LayoutParams(
+                UiTheme.dp(this@MainActivity, 28),
+                UiTheme.dp(this@MainActivity, 3),
+                Gravity.TOP or Gravity.START
+            )
         }
         val defs = listOf(
             "Αρχική" to R.drawable.ic_tab_car,
@@ -659,13 +704,13 @@ class MainActivity : Activity(), TrackingState.Listener {
                 isClickable = true
                 isFocusable = true
                 minimumHeight = UiTheme.dp(this@MainActivity, 52)
-                setPadding(UiTheme.dp(this@MainActivity, 4), UiTheme.dp(this@MainActivity, 6), UiTheme.dp(this@MainActivity, 4), UiTheme.dp(this@MainActivity, 6))
+                setPadding(UiTheme.dp(this@MainActivity, 4), UiTheme.dp(this@MainActivity, 10), UiTheme.dp(this@MainActivity, 4), UiTheme.dp(this@MainActivity, 6))
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                setOnClickListener { selectTab(idx) }
-            }
-            val indicator = View(this).apply {
-                layoutParams = LinearLayout.LayoutParams(UiTheme.dp(this@MainActivity, 24), UiTheme.dp(this@MainActivity, 2)).apply {
-                    bottomMargin = UiTheme.dp(this@MainActivity, 5)
+                setOnClickListener { v ->
+                    if (currentTab != idx) {
+                        AppMotion.tickHaptic(v)
+                        selectTab(idx, animate = true)
+                    }
                 }
             }
             val icon = ImageView(this).apply {
@@ -682,43 +727,86 @@ class MainActivity : Activity(), TrackingState.Listener {
                 ellipsize = TextUtils.TruncateAt.END
                 gravity = Gravity.CENTER
             }
-            container.addView(indicator)
             container.addView(icon)
             container.addView(tv)
-            tabViews.add(NavTabView(container, indicator, icon, tv))
-            bar.addView(container)
+            tabViews.add(NavTabView(container, icon, tv))
+            row.addView(container)
+        }
+        bar.addView(row)
+        bar.addView(navIndicatorPill)
+        bar.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if ((right - left) != (oldRight - oldLeft)) {
+                moveNavIndicator(currentTab, animate = false)
+            }
         }
         return bar
+    }
+
+    private fun moveNavIndicator(index: Int, animate: Boolean) {
+        if (!::bottomBar.isInitialized || !::navIndicatorPill.isInitialized) return
+        val innerW = bottomBar.width - bottomBar.paddingLeft - bottomBar.paddingRight
+        if (innerW <= 0) {
+            bottomBar.post { moveNavIndicator(index, false) }
+            return
+        }
+        val tabW = innerW.toFloat() / 4f
+        val pillW = navIndicatorPill.layoutParams.width.toFloat()
+        val targetX = index * tabW + (tabW - pillW) * 0.5f
+        navIndicatorPill.animate().cancel()
+        if (animate && AppMotion.animationsEnabled(this) && bottomBar.isLaidOut) {
+            navIndicatorPill.animate()
+                .translationX(targetX)
+                .setDuration(220L)
+                .setInterpolator(AppMotion.FAST_OUT_SLOW_IN)
+                .start()
+        } else {
+            navIndicatorPill.translationX = targetX
+        }
     }
 
     private fun openSettings(expandPermissions: Boolean = false) {
         if (expandPermissions) permissionsExpanded = true
         isSettingsOpen = true
-        applySettingsVisibility()
+        applySettingsVisibility(animate = true)
         renderSettingsScreen()
         settingsScroll.scrollTo(0, 0)
     }
 
     private fun closeSettings() {
         isSettingsOpen = false
-        applySettingsVisibility()
+        applySettingsVisibility(animate = true)
         refreshAllUi()
     }
 
-    private fun applySettingsVisibility() {
+    private fun applySettingsVisibility(animate: Boolean = false) {
         mainHeader.visibility = if (isSettingsOpen) View.GONE else View.VISIBLE
         settingsHeader.visibility = if (isSettingsOpen) View.VISIBLE else View.GONE
         mainScroll.visibility = if (isSettingsOpen) View.GONE else View.VISIBLE
         settingsScroll.visibility = if (isSettingsOpen) View.VISIBLE else View.GONE
         bottomDivider.visibility = if (isSettingsOpen) View.GONE else View.VISIBLE
         bottomBar.visibility = if (isSettingsOpen) View.GONE else View.VISIBLE
+        if (animate) {
+            if (isSettingsOpen) {
+                AppMotion.animateScreenTransition(settingsScroll, settingsHeader, forward = true)
+            } else {
+                AppMotion.animateScreenTransition(mainScroll, mainHeader, forward = false)
+            }
+        }
     }
 
-    private fun selectTab(index: Int) {
+    private fun selectTab(index: Int, animate: Boolean = true) {
+        val prevTab = currentTab
+        val dir = if (index >= prevTab) 1 else -1
         currentTab = index
         if (index == 1 && maintenanceTabDirty) {
             maintenanceTabDirty = false
             renderMaintenanceTab()
+        }
+        val activeView = when (index) {
+            0 -> tabHome
+            1 -> tabMaintenance
+            2 -> tabTrips
+            else -> tabArchive
         }
         tabHome.visibility = if (index == 0) View.VISIBLE else View.GONE
         tabMaintenance.visibility = if (index == 1) View.VISIBLE else View.GONE
@@ -728,16 +816,19 @@ class MainActivity : Activity(), TrackingState.Listener {
         tabViews.forEachIndexed { idx, t ->
             val selected = idx == index
             if (selected) {
-                t.indicator.background = UiTheme.roundedRect(this, palette.accent, 2)
                 t.icon.setColorFilter(palette.accent)
                 t.label.setTextColor(palette.navSelectedText)
                 t.label.typeface = Typeface.DEFAULT_BOLD
+                if (animate && prevTab != index) AppMotion.animateIconPop(t.icon)
             } else {
-                t.indicator.setBackgroundColor(Color.TRANSPARENT)
                 t.icon.setColorFilter(palette.textSecondary)
                 t.label.setTextColor(palette.textSecondary)
                 t.label.typeface = Typeface.DEFAULT
             }
+        }
+        moveNavIndicator(index, animate = animate && prevTab != index)
+        if (animate && prevTab != index) {
+            AppMotion.animateTabEntrance(activeView, dir)
         }
         mainScroll.scrollTo(0, 0)
     }
@@ -762,15 +853,17 @@ class MainActivity : Activity(), TrackingState.Listener {
             typeface = Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
-        odometerStyleLink = makeTextAction("Στυλ") {
-            AppDialogs.showOdometerStylePickerDialog(this, palette, prefs) {
-                renderOdometer()
+        odometerStyleLink = makeTextActionAnchored("Στυλ") { v ->
+            AppDialogs.showOdometerStylePickerDialog(this, palette, prefs, anchor = v) {
+                AppMotion.animateOdometerStyleChange(odometerView) {
+                    renderOdometer()
+                }
                 renderSettingsScreen()
             }
         }
         odoRow.addView(odometerStyleLink)
-        odoRow.addView(makeTextAction("Αλλαγή km", accent = true) {
-            AppDialogs.showEditOdometerDialog(this, palette, prefs) { refreshAllUi() }
+        odoRow.addView(makeTextActionAnchored("Αλλαγή km", accent = true) {
+            AppDialogs.showEditOdometerDialog(this, palette, prefs, anchor = odometerView) { refreshAllUi() }
         })
         tab.addView(odoRow)
 
@@ -784,8 +877,8 @@ class MainActivity : Activity(), TrackingState.Listener {
             ).apply {
                 bottomMargin = UiTheme.dp(this@MainActivity, 10)
             }
-            setOnClickListener {
-                AppDialogs.showEditOdometerDialog(this@MainActivity, palette, prefs) { refreshAllUi() }
+            setOnClickListener { v ->
+                AppDialogs.showEditOdometerDialog(this@MainActivity, palette, prefs, anchor = v) { refreshAllUi() }
             }
         }
         tab.addView(odometerView)
@@ -867,12 +960,14 @@ class MainActivity : Activity(), TrackingState.Listener {
     private fun buildMaintenanceTab(): LinearLayout {
         val tab = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        tab.addView(UiTheme.sectionHeaderRow(this, palette, "Γρήγοροι έλεγχοι"))
+        tab.addView(UiTheme.sectionHeaderRowAnchored(this, palette, "Γρήγοροι έλεγχοι", "+ Προσθήκη") { v ->
+            AppDialogs.showCustomCheckEditorSheet(this, palette, prefs, null, anchor = v) { refreshAllUi() }
+        })
         checksGroup = UiTheme.createGroupedSurface(this, palette, bottomMarginDp = 16)
         tab.addView(checksGroup)
 
-        tab.addView(UiTheme.sectionHeaderRow(this, palette, "Πρόγραμμα σέρβις", "+ Προσθήκη") {
-            AppDialogs.showItemEditorDialog(this, palette, prefs, null) { refreshAllUi() }
+        tab.addView(UiTheme.sectionHeaderRowAnchored(this, palette, "Πρόγραμμα σέρβις", "+ Προσθήκη") { v ->
+            AppDialogs.showItemEditorDialog(this, palette, prefs, null, anchor = v) { refreshAllUi() }
         })
         val metaRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1051,16 +1146,15 @@ class MainActivity : Activity(), TrackingState.Listener {
             tripHistoryScope = if (tripHistoryScope == 0) 1 else 0
             renderTripsTab()
         }
-        clearTripsLink = makeTextAction("Εκκαθάριση") {
-            UiTheme.dialogBuilder(this, palette)
-                .setTitle("Εκκαθάριση διαδρομών")
-                .setMessage("Να διαγραφεί το ιστορικό διαδρομών; Το οδόμετρο δεν αλλάζει.")
-                .setPositiveButton("Ναι") { _, _ ->
-                    prefs.clearTrips()
-                    renderTripsTab()
-                }
-                .setNegativeButton("Ακύρωση", null)
-                .show()
+        clearTripsLink = makeTextActionAnchored("Εκκαθάριση") { v ->
+            AppDialogs.showConfirmSheet(
+                this, palette, "Εκκαθάριση διαδρομών",
+                "Να διαγραφεί το ιστορικό διαδρομών; Το οδόμετρο δεν αλλάζει.",
+                "Διαγραφή", danger = true, anchor = v
+            ) {
+                prefs.clearTrips()
+                renderTripsTab()
+            }
         }
         histHeader.addView(tripScopeToggle)
         histHeader.addView(clearTripsLink)
@@ -1166,14 +1260,14 @@ class MainActivity : Activity(), TrackingState.Listener {
     private fun buildArchiveTab(): LinearLayout {
         val tab = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        tab.addView(UiTheme.sectionHeaderRow(this, palette, "Έγγραφα & λήξεις", "+ Προσθήκη") {
-            AppDialogs.showDocumentEditorDialog(this, palette, prefs, null) { refreshAllUi() }
+        tab.addView(UiTheme.sectionHeaderRowAnchored(this, palette, "Έγγραφα & λήξεις", "+ Προσθήκη") { v ->
+            AppDialogs.showDocumentEditorDialog(this, palette, prefs, null, anchor = v) { refreshAllUi() }
         })
         documentsGroup = UiTheme.createGroupedSurface(this, palette, bottomMarginDp = 18)
         tab.addView(documentsGroup)
 
-        tab.addView(UiTheme.sectionHeaderRow(this, palette, "Βιβλίο σέρβις & έξοδα", "+ Καταχώρηση") {
-            AppDialogs.showServiceLogEditorDialog(this, palette, prefs, null) { refreshAllUi() }
+        tab.addView(UiTheme.sectionHeaderRowAnchored(this, palette, "Βιβλίο σέρβις & έξοδα", "+ Καταχώρηση") { v ->
+            AppDialogs.showServiceLogEditorDialog(this, palette, prefs, null, anchor = v) { refreshAllUi() }
         })
         serviceCostSummaryView = TextView(this).apply {
             setTextColor(palette.textSecondary)
@@ -1305,16 +1399,14 @@ class MainActivity : Activity(), TrackingState.Listener {
                 showChevron = true,
                 onClick = { openParkingInMaps() }
             ).also { row ->
-                row.setOnLongClickListener {
-                    UiTheme.dialogBuilder(this@MainActivity, palette)
-                        .setTitle("Θέση στάθμευσης")
-                        .setMessage("Να διαγραφεί η αποθηκευμένη θέση;")
-                        .setPositiveButton("Διαγραφή") { _, _ ->
-                            prefs.setParkingSpot(null)
-                            renderHomeOverviewAndAttention()
-                        }
-                        .setNegativeButton("Ακύρωση", null)
-                        .show()
+                row.setOnLongClickListener { v ->
+                    AppDialogs.showConfirmSheet(
+                        this@MainActivity, palette, "Θέση στάθμευσης",
+                        "Να διαγραφεί η αποθηκευμένη θέση;", "Διαγραφή", danger = true, anchor = v
+                    ) {
+                        prefs.setParkingSpot(null)
+                        renderHomeOverviewAndAttention()
+                    }
                     true
                 }
             }
@@ -1339,7 +1431,7 @@ class MainActivity : Activity(), TrackingState.Listener {
             val subTxt = lpgEval.percentRemaining?.let { "$it% υπόλοιπο • αυτονομία ${MaintenanceEvaluator.formatKmWhole(lpgState.rangeKm)}" }
                 ?: "Πατήστε μετά το γέμισμα"
             overviewRows.add(
-                UiTheme.createListRow(
+                UiTheme.createListRowAnchored(
                     context = this,
                     p = palette,
                     title = "Υγραέριο (LPG)",
@@ -1347,14 +1439,14 @@ class MainActivity : Activity(), TrackingState.Listener {
                     trailingText = remTxt,
                     trailingColor = if (lpgEval.status == MaintenanceStatus.OK) palette.textPrimary else lpgColor,
                     statusDotColor = lpgColor,
-                    onClick = { AppDialogs.showQuickCheckSheet(this, palette, prefs, "lpg") { refreshAllUi() } }
+                    onClick = { v -> AppDialogs.showQuickCheckSheet(this, palette, prefs, "lpg", anchor = v) { refreshAllUi() } }
                 )
             )
         }
 
         val lastTrip = prefs.getTrips().firstOrNull()
         overviewRows.add(
-            UiTheme.createListRow(
+            UiTheme.createListRowAnchored(
                 context = this,
                 p = palette,
                 title = "Τελευταία διαδρομή",
@@ -1366,7 +1458,7 @@ class MainActivity : Activity(), TrackingState.Listener {
                 trailingText = lastTrip?.let { MaintenanceEvaluator.formatTripKmOneDecimal(it.distanceKm) },
                 trailingColor = palette.textPrimary,
                 showChevron = lastTrip != null,
-                onClick = if (lastTrip != null) ({ AppDialogs.showTripDetailDialog(this, palette, lastTrip) }) else null
+                onClick = if (lastTrip != null) ({ v -> AppDialogs.showTripDetailDialog(this, palette, lastTrip, anchor = v) }) else null
             )
         )
         populateGroupedRows(homeOverviewGroup, overviewRows)
@@ -1380,12 +1472,12 @@ class MainActivity : Activity(), TrackingState.Listener {
             if (ev.status == MaintenanceStatus.OVERDUE || ev.status == MaintenanceStatus.SOON) {
                 val (c, _) = UiTheme.statusColors(palette, ev.status)
                 attentionRows.add(
-                    UiTheme.createListRow(
+                    UiTheme.createListRowAnchored(
                         this, palette, "Έλεγχος λαδιού",
                         "Κάθε ${MaintenanceEvaluator.formatKmWhole(oilState.intervalKm)}",
                         ev.remainingKm?.let { formatShortKm(it) } ?: MaintenanceEvaluator.formatStatusLabel(ev.status),
                         c, c
-                    ) { AppDialogs.showQuickCheckSheet(this, palette, prefs, "oil") { refreshAllUi() } }
+                    ) { v -> AppDialogs.showQuickCheckSheet(this, palette, prefs, "oil", anchor = v) { refreshAllUi() } }
                 )
             }
         }
@@ -1398,21 +1490,35 @@ class MainActivity : Activity(), TrackingState.Listener {
                 else -> "Εναλλαγή"
             }
             attentionRows.add(
-                UiTheme.createListRow(this, palette, "Ελαστικά", "Έλεγχος κατάστασης", trail, c, c) {
-                    AppDialogs.showQuickCheckSheet(this, palette, prefs, "tires") { refreshAllUi() }
+                UiTheme.createListRowAnchored(this, palette, "Ελαστικά", "Έλεγχος κατάστασης", trail, c, c) { v ->
+                    AppDialogs.showQuickCheckSheet(this, palette, prefs, "tires", anchor = v) { refreshAllUi() }
                 }
             )
         }
         if (tbEval.batteryStatus == MaintenanceStatus.OVERDUE || tbEval.batteryStatus == MaintenanceStatus.SOON) {
             val (c, _) = UiTheme.statusColors(palette, tbEval.batteryStatus)
             attentionRows.add(
-                UiTheme.createListRow(
+                UiTheme.createListRowAnchored(
                     this, palette, "Μπαταρία 12V",
                     tbEval.batteryAgeMonths?.let { "Ηλικία: ${MaintenanceEvaluator.formatMonthsAsYearsMonths(it)}" },
                     MaintenanceEvaluator.formatStatusLabel(tbEval.batteryStatus), c, c
-                ) { AppDialogs.showQuickCheckSheet(this, palette, prefs, "battery") { refreshAllUi() } }
+                ) { v -> AppDialogs.showQuickCheckSheet(this, palette, prefs, "battery", anchor = v) { refreshAllUi() } }
             )
         }
+
+        MaintenanceEvaluator.evaluateCustomChecksSorted(prefs.getCustomChecks(), odo, today)
+            .filter { it.status == MaintenanceStatus.OVERDUE || it.status == MaintenanceStatus.SOON }
+            .take(3)
+            .forEach { eval ->
+                val (c, _) = UiTheme.statusColors(palette, eval.status)
+                attentionRows.add(
+                    UiTheme.createListRowAnchored(
+                        this, palette, eval.check.name,
+                        MaintenanceEvaluator.formatCustomCheckInterval(eval.check),
+                        formatCustomCheckTrailing(eval), c, c
+                    ) { v -> AppDialogs.showCustomCheckActionsSheet(this, palette, prefs, eval, anchor = v) { refreshAllUi() } }
+                )
+            }
 
         MaintenanceEvaluator.evaluateAllSorted(prefs.getItems(), odo, today, lead)
             .filter { it.status == MaintenanceStatus.OVERDUE || it.status == MaintenanceStatus.SOON }
@@ -1420,11 +1526,11 @@ class MainActivity : Activity(), TrackingState.Listener {
             .forEach { eval ->
                 val (c, _) = UiTheme.statusColors(palette, eval.status)
                 attentionRows.add(
-                    UiTheme.createListRow(
+                    UiTheme.createListRowAnchored(
                         this, palette, eval.item.name,
                         MaintenanceEvaluator.formatInterval(eval.item),
                         formatItemTrailing(eval), c, c
-                    ) { AppDialogs.showMaintenanceItemActionsDialog(this, palette, prefs, eval) { refreshAllUi() } }
+                    ) { v -> AppDialogs.showMaintenanceItemActionsDialog(this, palette, prefs, eval, anchor = v) { refreshAllUi() } }
                 )
             }
 
@@ -1434,11 +1540,11 @@ class MainActivity : Activity(), TrackingState.Listener {
             .forEach { eval ->
                 val (c, _) = UiTheme.statusColors(palette, eval.status)
                 attentionRows.add(
-                    UiTheme.createListRow(
+                    UiTheme.createListRowAnchored(
                         this, palette, eval.document.name,
                         eval.document.expiryEpochDay?.let { "Λήξη: ${MaintenanceEvaluator.formatDate(it)}" },
                         formatDocTrailing(eval), c, c
-                    ) { AppDialogs.showDocumentActionsDialog(this, palette, prefs, eval) { refreshAllUi() } }
+                    ) { v -> AppDialogs.showDocumentActionsDialog(this, palette, prefs, eval, anchor = v) { refreshAllUi() } }
                 )
             }
 
@@ -1466,12 +1572,12 @@ class MainActivity : Activity(), TrackingState.Listener {
             val sub = oilEval.litersPer1000Km?.let { "Κατανάλωση ${MaintenanceEvaluator.formatLiters(it)} / 1.000 km" }
                 ?: "Κάθε ${MaintenanceEvaluator.formatKmWhole(oilState.intervalKm)}"
             checkRows.add(
-                UiTheme.createListRow(
+                UiTheme.createListRowAnchored(
                     this, palette, "Λάδι κινητήρα", sub,
                     oilEval.remainingKm?.let { formatShortKm(it) } ?: "—",
                     if (oilEval.status == MaintenanceStatus.OK || oilEval.status == MaintenanceStatus.UNKNOWN) palette.textSecondary else c,
                     c
-                ) { AppDialogs.showQuickCheckSheet(this, palette, prefs, "oil") { refreshAllUi() } }
+                ) { v -> AppDialogs.showQuickCheckSheet(this, palette, prefs, "oil", anchor = v) { refreshAllUi() } }
             )
         }
 
@@ -1487,24 +1593,53 @@ class MainActivity : Activity(), TrackingState.Listener {
             ?: tbEval.replacementRemainingKm?.let { formatShortKm(it) }
             ?: "—"
         checkRows.add(
-            UiTheme.createListRow(
+            UiTheme.createListRowAnchored(
                 this, palette, "Ελαστικά", tireSub, tireTrail,
                 if (tbEval.tireStatus == MaintenanceStatus.OK || tbEval.tireStatus == MaintenanceStatus.UNKNOWN) palette.textSecondary else tc,
                 tc
-            ) { AppDialogs.showQuickCheckSheet(this, palette, prefs, "tires") { refreshAllUi() } }
+            ) { v -> AppDialogs.showQuickCheckSheet(this, palette, prefs, "tires", anchor = v) { refreshAllUi() } }
         )
 
         val (bc, _) = UiTheme.statusColors(palette, tbEval.batteryStatus)
         val batSub = tbEval.batteryAgeMonths?.let { "Ηλικία ${MaintenanceEvaluator.formatMonthsAsYearsMonths(it)}" }
             ?: "Χωρίς ημερομηνία τοποθέτησης"
         checkRows.add(
-            UiTheme.createListRow(
+            UiTheme.createListRowAnchored(
                 this, palette, "Μπαταρία 12V", batSub,
                 MaintenanceEvaluator.formatStatusLabel(tbEval.batteryStatus).takeIf { tbEval.batteryStatus != MaintenanceStatus.UNKNOWN } ?: "—",
                 if (tbEval.batteryStatus == MaintenanceStatus.OK || tbEval.batteryStatus == MaintenanceStatus.UNKNOWN) palette.textSecondary else bc,
                 bc
-            ) { AppDialogs.showQuickCheckSheet(this, palette, prefs, "battery") { refreshAllUi() } }
+            ) { v -> AppDialogs.showQuickCheckSheet(this, palette, prefs, "battery", anchor = v) { refreshAllUi() } }
         )
+
+        val lpgStateCheck = prefs.getLpgTankState()
+        if (prefs.getVehicleProfile().fuelType.supportsLpg || lpgStateCheck.enabled) {
+            val lpgEval = MaintenanceEvaluator.evaluateLpgTank(lpgStateCheck, odo)
+            val (lc, _) = UiTheme.statusColors(palette, lpgEval.status)
+            val lpgTrail = lpgEval.remainingKm?.let { if (it <= 0.0) "Γέμισμα!" else MaintenanceEvaluator.formatKmWhole(it) } ?: "—"
+            val lpgSub = lpgEval.percentRemaining?.let { "$it% υπόλοιπο • αυτονομία ${MaintenanceEvaluator.formatKmWhole(lpgStateCheck.rangeKm)}" }
+                ?: "Πατήστε μετά το γέμισμα"
+            checkRows.add(
+                UiTheme.createListRowAnchored(
+                    this, palette, "Υγραέριο (LPG)", lpgSub, lpgTrail,
+                    if (lpgEval.status == MaintenanceStatus.OK || lpgEval.status == MaintenanceStatus.UNKNOWN) palette.textSecondary else lc,
+                    lc
+                ) { v -> AppDialogs.showQuickCheckSheet(this, palette, prefs, "lpg", anchor = v) { refreshAllUi() } }
+            )
+        }
+
+        MaintenanceEvaluator.evaluateCustomChecksSorted(prefs.getCustomChecks(), odo, today).forEach { eval ->
+            val (cc, _) = UiTheme.statusColors(palette, eval.status)
+            checkRows.add(
+                UiTheme.createListRowAnchored(
+                    this, palette, eval.check.name,
+                    MaintenanceEvaluator.formatCustomCheckInterval(eval.check),
+                    formatCustomCheckTrailing(eval),
+                    if (eval.status == MaintenanceStatus.OK || eval.status == MaintenanceStatus.UNKNOWN) palette.textSecondary else cc,
+                    cc
+                ) { v -> AppDialogs.showCustomCheckActionsSheet(this, palette, prefs, eval, anchor = v) { refreshAllUi() } }
+            )
+        }
         populateGroupedRows(checksGroup, checkRows)
 
         // 2. Service Schedule flat grouped list (ZERO left bars, ZERO 3-button stacks!)
@@ -1527,7 +1662,7 @@ class MainActivity : Activity(), TrackingState.Listener {
         }
         val itemRows = evaluated.map { eval ->
             val (c, _) = UiTheme.statusColors(palette, eval.status)
-            UiTheme.createListRow(
+            UiTheme.createListRowAnchored(
                 context = this,
                 p = palette,
                 title = eval.item.name,
@@ -1535,7 +1670,7 @@ class MainActivity : Activity(), TrackingState.Listener {
                 trailingText = formatItemTrailing(eval),
                 trailingColor = if (eval.status == MaintenanceStatus.OK || eval.status == MaintenanceStatus.UNKNOWN) palette.textSecondary else c,
                 statusDotColor = c,
-                onClick = { AppDialogs.showMaintenanceItemActionsDialog(this, palette, prefs, eval) { refreshAllUi() } }
+                onClick = { v -> AppDialogs.showMaintenanceItemActionsDialog(this, palette, prefs, eval, anchor = v) { refreshAllUi() } }
             )
         }
         populateGroupedRows(maintItemsGroup, itemRows)
@@ -1596,10 +1731,21 @@ class MainActivity : Activity(), TrackingState.Listener {
         }
         tripChartView.setData(buckets, palette, highlightIndex = highlightIdx, emptyMessage = emptyMsg)
 
-        // Inline KPI strip
-        kpiKmValue.text = MaintenanceEvaluator.formatTripKmOneDecimal(periodStats.totalKm)
-        kpiCountValue.text = periodStats.totalTrips.toString()
-        kpiAvgSpeedValue.text = if (periodStats.totalTrips > 0) "${periodStats.avgSpeedKmh.roundToLong()} km/h" else "—"
+        // Inline animated KPI strip
+        AppMotion.animateValueText(kpiKmValue, periodStats.totalKm.toFloat(), TAG_KPI_KM) {
+            MaintenanceEvaluator.formatTripKmOneDecimal(it.toDouble())
+        }
+        AppMotion.animateValueText(kpiCountValue, periodStats.totalTrips.toFloat(), TAG_KPI_COUNT) {
+            it.roundToLong().toString()
+        }
+        if (periodStats.totalTrips > 0) {
+            AppMotion.animateValueText(kpiAvgSpeedValue, periodStats.avgSpeedKmh.toFloat(), TAG_KPI_SPEED) {
+                "${it.roundToLong()} km/h"
+            }
+        } else {
+            kpiAvgSpeedValue.setTag(TAG_KPI_SPEED, 0f)
+            kpiAvgSpeedValue.text = "—"
+        }
 
         // History list
         val displayedTrips = if (tripHistoryScope == 0) periodTrips else trips
@@ -1620,14 +1766,14 @@ class MainActivity : Activity(), TrackingState.Listener {
             val rows = displayedTrips.take(100).map { trip ->
                 val routeLabel = trip.routeType().label
                 val sub = "${MaintenanceEvaluator.formatDurationMinutes(trip.durationMinutes())} • $routeLabel • ${trip.avgSpeedKmh().roundToLong()} km/h"
-                UiTheme.createListRow(
+                UiTheme.createListRowAnchored(
                     context = this,
                     p = palette,
                     title = MaintenanceEvaluator.formatDateTime(trip.startTimeMs),
                     subtitle = sub,
                     trailingText = MaintenanceEvaluator.formatTripKmOneDecimal(trip.distanceKm),
                     trailingColor = palette.textPrimary,
-                    onClick = { AppDialogs.showTripDetailDialog(this, palette, trip) }
+                    onClick = { v -> AppDialogs.showTripDetailDialog(this, palette, trip, anchor = v) }
                 )
             }
             populateGroupedRows(tripsListGroup, rows)
@@ -1696,12 +1842,12 @@ class MainActivity : Activity(), TrackingState.Listener {
                 val (c, _) = UiTheme.statusColors(palette, eval.status)
                 val sub = eval.document.expiryEpochDay?.let { "Λήξη: ${MaintenanceEvaluator.formatDate(it)}" }
                     ?: "Χωρίς ημερομηνία λήξης"
-                UiTheme.createListRow(
+                UiTheme.createListRowAnchored(
                     this, palette, eval.document.name, sub,
                     formatDocTrailing(eval),
                     if (eval.status == MaintenanceStatus.OK || eval.status == MaintenanceStatus.UNKNOWN) palette.textSecondary else c,
                     c
-                ) { AppDialogs.showDocumentActionsDialog(this, palette, prefs, eval) { refreshAllUi() } }
+                ) { v -> AppDialogs.showDocumentActionsDialog(this, palette, prefs, eval, anchor = v) { refreshAllUi() } }
             }
             populateGroupedRows(documentsGroup, docRows)
         }
@@ -1723,11 +1869,11 @@ class MainActivity : Activity(), TrackingState.Listener {
             val logRows = entries.map { entry ->
                 val meta = "${MaintenanceEvaluator.formatDate(entry.epochDay)} • ${MaintenanceEvaluator.formatKmWhole(entry.odometerKm)}" +
                     (if (entry.workshop.isNotBlank()) " • ${entry.workshop}" else "")
-                UiTheme.createListRow(
+                UiTheme.createListRowAnchored(
                     this, palette, entry.title, meta,
                     entry.costEur?.let { MaintenanceEvaluator.formatEur(it) },
                     palette.textPrimary
-                ) { AppDialogs.showServiceLogActionsDialog(this, palette, prefs, entry) { refreshAllUi() } }
+                ) { v -> AppDialogs.showServiceLogActionsDialog(this, palette, prefs, entry, anchor = v) { refreshAllUi() } }
             }
             populateGroupedRows(serviceLogGroup, logRows)
         }
@@ -1741,17 +1887,17 @@ class MainActivity : Activity(), TrackingState.Listener {
         populateGroupedRows(
             settingsVehicleGroup,
             listOf(
-                UiTheme.createListRow(this, palette, "Στοιχεία οχήματος", "${profile.resolvedDisplayName()} • ${profile.effectiveFuelLabel()}") {
-                    AppDialogs.showEditVehicleProfileDialog(this, palette, prefs) { refreshAllUi() }
+                UiTheme.createListRowAnchored(this, palette, "Στοιχεία οχήματος", "${profile.resolvedDisplayName()} • ${profile.effectiveFuelLabel()}") { v ->
+                    AppDialogs.showEditVehicleProfileDialog(this, palette, prefs, anchor = v) { refreshAllUi() }
                 },
-                UiTheme.createListRow(this, palette, "Οδηγός νέου οχήματος", "Αλλαγή μάρκας, μοντέλου & προγράμματος") {
-                    AppDialogs.showVehicleSetupWizard(this, palette, prefs, isFirstRun = false) { refreshAllUi() }
+                UiTheme.createListRowAnchored(this, palette, "Οδηγός νέου οχήματος", "Αλλαγή μάρκας, μοντέλου & προγράμματος") { v ->
+                    AppDialogs.showVehicleSetupWizard(this, palette, prefs, isFirstRun = false, anchor = v) { refreshAllUi() }
                 },
-                UiTheme.createListRow(this, palette, "Όριο ειδοποίησης σέρβις", trailingText = MaintenanceEvaluator.formatKmWhole(prefs.getGlobalLeadKm())) {
-                    AppDialogs.showGlobalLeadDialog(this, palette, prefs) { refreshAllUi() }
+                UiTheme.createListRowAnchored(this, palette, "Όριο ειδοποίησης σέρβις", trailingText = MaintenanceEvaluator.formatKmWhole(prefs.getGlobalLeadKm())) { v ->
+                    AppDialogs.showGlobalLeadDialog(this, palette, prefs, anchor = v) { refreshAllUi() }
                 },
-                UiTheme.createListRow(this, palette, "Επαναφορά προτύπου σέρβις", "Προτεινόμενα διαστήματα για ${profile.fuelType.shortLabel}") {
-                    confirmResetDefaults()
+                UiTheme.createListRowAnchored(this, palette, "Επαναφορά προτύπου σέρβις", "Προτεινόμενα διαστήματα για ${profile.fuelType.shortLabel}") { v ->
+                    confirmResetDefaults(v)
                 }
             )
         )
@@ -1879,14 +2025,16 @@ class MainActivity : Activity(), TrackingState.Listener {
         populateGroupedRows(
             settingsAppearanceGroup,
             listOf(
-                UiTheme.createListRow(this, palette, "Στυλ οδομέτρου", app.odometerStyle.description, app.odometerStyle.label) {
-                    AppDialogs.showOdometerStylePickerDialog(this, palette, prefs) {
-                        renderOdometer()
+                UiTheme.createListRowAnchored(this, palette, "Στυλ οδομέτρου", app.odometerStyle.description, app.odometerStyle.label) { v ->
+                    AppDialogs.showOdometerStylePickerDialog(this, palette, prefs, anchor = v) {
+                        AppMotion.animateOdometerStyleChange(odometerView) {
+                            renderOdometer()
+                        }
                         renderSettingsScreen()
                     }
                 },
-                UiTheme.createListRow(this, palette, "Θέμα, χρώμα & επιφάνεια", "${app.themeMode.label} • ${app.surfaceStyle.label}") {
-                    openAppearanceDialog()
+                UiTheme.createListRowAnchored(this, palette, "Θέμα, χρώμα & επιφάνεια", "${app.themeMode.label} • ${app.surfaceStyle.label}") { v ->
+                    openAppearanceDialog(v)
                 }
             )
         )
@@ -1923,7 +2071,10 @@ class MainActivity : Activity(), TrackingState.Listener {
         }
     }
 
-    private fun makeTextAction(label: String, accent: Boolean = false, onClick: () -> Unit): TextView {
+    private fun makeTextAction(label: String, accent: Boolean = false, onClick: () -> Unit): TextView =
+        makeTextActionAnchored(label, accent) { onClick() }
+
+    private fun makeTextActionAnchored(label: String, accent: Boolean = false, onClick: (View) -> Unit): TextView {
         return TextView(this).apply {
             text = label
             setTextColor(if (accent) palette.accent else palette.textSecondary)
@@ -1935,7 +2086,7 @@ class MainActivity : Activity(), TrackingState.Listener {
             minHeight = UiTheme.dp(this@MainActivity, 40)
             background = UiTheme.rippleBg(this@MainActivity, Color.TRANSPARENT, 8)
             setPadding(UiTheme.dp(this@MainActivity, 8), UiTheme.dp(this@MainActivity, 4), UiTheme.dp(this@MainActivity, 8), UiTheme.dp(this@MainActivity, 4))
-            setOnClickListener { onClick() }
+            setOnClickListener { v -> onClick(v) }
         }
     }
 
@@ -2011,6 +2162,16 @@ class MainActivity : Activity(), TrackingState.Listener {
         }
     }
 
+    private fun formatCustomCheckTrailing(eval: CustomCheckEvaluation): String = when {
+        eval.status == MaintenanceStatus.UNKNOWN -> "—"
+        eval.remainingKm != null && eval.remainingKm <= 0.0 -> "-${MaintenanceEvaluator.formatKmWhole(abs(eval.remainingKm))}"
+        eval.remainingDays != null && eval.remainingDays < 0L -> "-${abs(eval.remainingDays)} ημ."
+        eval.remainingDays != null && eval.remainingDays == 0L -> "Σήμερα"
+        eval.remainingDays != null -> "${eval.remainingDays} ημ."
+        eval.remainingKm != null -> MaintenanceEvaluator.formatKmWhole(eval.remainingKm)
+        else -> MaintenanceEvaluator.formatStatusLabel(eval.status)
+    }
+
     private fun updateSegmentBar(track: View, segments: List<Pair<View, Float>>) {
         val total = segments.sumOf { it.second.toDouble() }.toFloat()
         if (total <= 0f) {
@@ -2035,8 +2196,8 @@ class MainActivity : Activity(), TrackingState.Listener {
     // Actions: Updates, Maps, Backup, Bluetooth, Companion, Permissions
     // -------------------------------------------------------------------------
 
-    private fun openAppearanceDialog() {
-        AppDialogs.showAppearanceDialog(this, palette, prefs) { recreate() }
+    private fun openAppearanceDialog(anchor: View? = null) {
+        AppDialogs.showAppearanceDialog(this, palette, prefs, anchor = anchor) { recreate() }
     }
 
     private fun runManualUpdateCheck() {
@@ -2156,42 +2317,39 @@ class MainActivity : Activity(), TrackingState.Listener {
                     return@runOnMain
                 }
                 val msg = "Οδόμετρο: ${MaintenanceEvaluator.formatKmWhole(preview.odometerKm)}\n" +
-                    "Συντηρήσεις: ${preview.itemsCount} • Έγγραφα: ${preview.documentsCount}\n" +
-                    "Βιβλίο σέρβις: ${preview.serviceLogCount} • Διαδρομές: ${preview.tripsCount}\n\n" +
+                    "Συντηρήσεις: ${preview.itemsCount} • Έλεγχοι: ${preview.customChecksCount}\n" +
+                    "Έγγραφα: ${preview.documentsCount} • Σέρβις: ${preview.serviceLogCount}\n" +
+                    "Διαδρομές: ${preview.tripsCount}\n\n" +
                     "Τα τωρινά δεδομένα θα αντικατασταθούν."
-                UiTheme.dialogBuilder(this, palette)
-                    .setTitle("Επαναφορά αντιγράφου")
-                    .setMessage(msg)
-                    .setPositiveButton("Επαναφορά") { _, _ ->
-                        if (prefs.importBackupJson(raw)) {
-                            CompanionHelper.syncObservation(this)
-                            MaintenanceAlarmScheduler.syncSchedule(this)
-                            val ctx = applicationContext
-                            AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(ctx) }
-                            Toast.makeText(this, "Η επαναφορά ολοκληρώθηκε!", Toast.LENGTH_LONG).show()
-                            recreate()
-                        } else {
-                            Toast.makeText(this, "Αποτυχία επαναφοράς.", Toast.LENGTH_LONG).show()
-                        }
+                AppDialogs.showConfirmSheet(
+                    this, palette, "Επαναφορά αντιγράφου", msg, "Επαναφορά"
+                ) {
+                    if (prefs.importBackupJson(raw)) {
+                        CompanionHelper.syncObservation(this)
+                        MaintenanceAlarmScheduler.syncSchedule(this)
+                        val ctx = applicationContext
+                        AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(ctx) }
+                        Toast.makeText(this, "Η επαναφορά ολοκληρώθηκε!", Toast.LENGTH_LONG).show()
+                        recreate()
+                    } else {
+                        AppSnackbar.show(this, palette, "Αποτυχία επαναφοράς.")
                     }
-                    .setNegativeButton("Ακύρωση", null)
-                    .show()
+                }
             }
         }
     }
 
-    private fun confirmResetDefaults() {
+    private fun confirmResetDefaults(anchor: View? = null) {
         val profile = prefs.getVehicleProfile()
         val timingPart = if (profile.fuelType == FuelType.ELECTRIC) "" else " • ${profile.timingType.label}"
-        UiTheme.dialogBuilder(this, palette)
-            .setTitle("Επαναφορά προτύπου")
-            .setMessage("Να επανέλθει το πρόγραμμα στα προτεινόμενα για ${profile.fuelType.label}$timingPart; Οι ημερομηνίες σας θα μηδενιστούν.")
-            .setPositiveButton("Επαναφορά") { _, _ ->
-                prefs.resetToOfficialDefaults()
-                refreshAllUi()
-            }
-            .setNegativeButton("Ακύρωση", null)
-            .show()
+        AppDialogs.showConfirmSheet(
+            this, palette, "Επαναφορά προτύπου",
+            "Να επανέλθει το πρόγραμμα στα προτεινόμενα για ${profile.fuelType.label}$timingPart; Οι ημερομηνίες σας θα μηδενιστούν.",
+            "Επαναφορά", danger = true, anchor = anchor
+        ) {
+            prefs.resetToOfficialDefaults()
+            refreshAllUi()
+        }
     }
 
     private fun openBluetoothSettings() {
@@ -2216,12 +2374,11 @@ class MainActivity : Activity(), TrackingState.Listener {
             return
         }
         if (!adapter.isEnabled) {
-            UiTheme.dialogBuilder(this, palette)
-                .setTitle("Bluetooth ανενεργό")
-                .setMessage("Ενεργοποιήστε το Bluetooth του κινητού σας.")
-                .setPositiveButton("Ρυθμίσεις Bluetooth") { _, _ -> openBluetoothSettings() }
-                .setNegativeButton("ΟΚ", null)
-                .show()
+            AppDialogs.showConfirmSheet(
+                this, palette, "Bluetooth ανενεργό",
+                "Ενεργοποιήστε το Bluetooth του κινητού σας.",
+                "Ρυθμίσεις Bluetooth"
+            ) { openBluetoothSettings() }
             return
         }
         val bonded: Collection<BluetoothDevice> = try {
@@ -2239,6 +2396,7 @@ class MainActivity : Activity(), TrackingState.Listener {
             p = palette,
             initialDevices = initialList,
             hasSelectedDevice = selectedAddress != null,
+            anchor = settingsTrackingGroup,
             onSelectDevice = { address, name ->
                 prefs.setCarBtDevice(address, name)
                 if (PermissionHelper.hasFineLocation(this)) prefs.setTrackingEnabled(true)
@@ -2255,7 +2413,7 @@ class MainActivity : Activity(), TrackingState.Listener {
         )
         BluetoothHelper.queryActiveAudioProfilesAsync(this, adapter) { extra ->
             runOnUiThread {
-                if (dialog.isShowing && connectedAddrs.addAll(extra)) {
+                if (dialog.isShowing() && connectedAddrs.addAll(extra)) {
                     updateRows(BluetoothHelper.buildDeviceList(bonded, connectedAddrs, selectedAddress))
                 }
             }
@@ -2396,18 +2554,17 @@ class MainActivity : Activity(), TrackingState.Listener {
             renderSettingsScreen()
             return
         }
-        UiTheme.dialogBuilder(this, palette)
-            .setTitle("Τοποθεσία «Να επιτρέπεται πάντα»")
-            .setMessage("Απαιτείται ώστε η καταγραφή GPS να ξεκινάει αυτόματα όταν συνδέεται το Bluetooth. Εκτός αυτοκινήτου δεν καταναλώνει μπαταρία.")
-            .setPositiveButton("Συνέχεια") { _, _ ->
-                try {
-                    requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
-                } catch (_: Throwable) {
-                    openAppSettings()
-                }
+        AppDialogs.showConfirmSheet(
+            this, palette, "Τοποθεσία «Να επιτρέπεται πάντα»",
+            "Απαιτείται ώστε η καταγραφή GPS να ξεκινάει αυτόματα όταν συνδέεται το Bluetooth. Εκτός αυτοκινήτου δεν καταναλώνει μπαταρία.",
+            "Συνέχεια"
+        ) {
+            try {
+                requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
+            } catch (_: Throwable) {
+                openAppSettings()
             }
-            .setNegativeButton("Ακύρωση", null)
-            .show()
+        }
     }
 
     private fun requestMissingRuntimePermissions() {
@@ -2442,5 +2599,8 @@ class MainActivity : Activity(), TrackingState.Listener {
         private const val REQ_EXPORT_BACKUP = 103
         private const val REQ_IMPORT_BACKUP = 104
         private const val REQ_BG_LOCATION = 105
+        private const val TAG_KPI_KM = 0x7F0A0101
+        private const val TAG_KPI_COUNT = 0x7F0A0102
+        private const val TAG_KPI_SPEED = 0x7F0A0103
     }
 }

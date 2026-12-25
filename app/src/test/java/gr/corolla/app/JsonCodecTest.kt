@@ -178,6 +178,7 @@ class JsonCodecTest {
         val lpgItems = DefaultMaintenanceItems.forVehicle(FuelType.PETROL_LPG, TimingType.CHAIN)
         assertTrue(lpgItems.any { it.id == "lpg_vapor_filter" })
         assertTrue(lpgItems.any { it.id == "lpg_liquid_filter" })
+        assertTrue(lpgItems.any { it.id == "lpg_tank" })
 
         val hybridItems = DefaultMaintenanceItems.forVehicle(FuelType.HYBRID, TimingType.CHAIN)
         assertTrue(hybridItems.any { it.id == "hybrid_battery_filter" })
@@ -192,7 +193,7 @@ class JsonCodecTest {
 
         val lpgDocs = DefaultDocuments.forVehicle(FuelType.PETROL_LPG)
         assertTrue(lpgDocs.any { it.id == "kek" })
-        assertTrue(lpgDocs.any { it.id == "lpg_tank" })
+        assertTrue(lpgDocs.none { it.id == "lpg_tank" })
     }
 
     @Test
@@ -251,5 +252,54 @@ class JsonCodecTest {
         assertNotNull(decoded)
         assertEquals(cp, decoded)
         assertTrue(decoded!!.distanceKm > 0.0)
+    }
+
+    @Test
+    fun customChecksRoundTripAndSkipMalformedEntries() {
+        val raw = """
+            [
+              { "id": "c1", "name": "Πίεση ελαστικών", "intervalDays": 30, "lastCheckEpochDay": 20000, "note": "2.2 bar" },
+              { "id": "bad_blank", "name": "   ", "intervalDays": 10 },
+              { "broken": 1 },
+              { "id": "c2", "name": "Ψυκτικό", "intervalKm": 2000, "intervalDays": 60, "lastCheckKm": 150000.0 }
+            ]
+        """.trimIndent()
+        val decoded = JsonCodec.decodeCustomChecks(raw)
+        assertEquals(2, decoded.size)
+        assertEquals("c1", decoded[0].id)
+        assertEquals(30, decoded[0].intervalDays)
+        assertEquals("2.2 bar", decoded[0].note)
+        assertEquals("c2", decoded[1].id)
+        assertEquals(2000, decoded[1].intervalKm)
+
+        val roundTripped = JsonCodec.decodeCustomChecks(JsonCodec.encodeCustomChecks(decoded))
+        assertEquals(decoded, roundTripped)
+
+        val backup = BackupPayload(
+            odometerKm = 150_000.0,
+            odometerInitialized = true,
+            globalLeadKm = 1000,
+            carBtAddress = null,
+            carBtName = null,
+            trackingEnabled = false,
+            permissionsHidden = false,
+            items = emptyList(),
+            documents = emptyList(),
+            serviceLog = emptyList(),
+            trips = emptyList(),
+            oilCheckState = OilCheckState(),
+            tireBatteryState = TireBatteryState(),
+            parkingSpot = null,
+            customChecks = decoded
+        )
+        val decodedBackup = JsonCodec.decodeBackup(JsonCodec.encodeBackup(backup))
+        assertNotNull(decodedBackup)
+        assertEquals(2, decodedBackup!!.customChecks.size)
+        assertEquals("Πίεση ελαστικών", decodedBackup.customChecks[0].name)
+
+        // Legacy backup without customChecks field defaults to emptyList
+        val legacy = JsonCodec.decodeBackup("""{"odometerKm": 10000, "items": []}""")
+        assertNotNull(legacy)
+        assertTrue(legacy!!.customChecks.isEmpty())
     }
 }

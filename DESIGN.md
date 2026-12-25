@@ -67,6 +67,22 @@ Dedicated Full Screen — **`Ρυθμίσεις`** (`← Ρυθμίσεις`, ho
 
 Bottom Navigation (4 clear destinations, zero buried 3-way sub-tabs):
 1. **`Αρχική`** — Hero `OdometerView` + compact Drive Bar + `Επισκόπηση` (Στάθμευση, LPG if applicable, Τελευταία διαδρομή) + conditional `Χρειάζεται προσοχή` (opens in-place action sheets).
-2. **`Συντήρηση`** — `Γρήγοροι έλεγχοι` (Λάδι if non-EV, Ελαστικά, Μπαταρία 12V) + `Πρόγραμμα σέρβις` (flat grouped rows -> in-place action sheets).
-3. **`Διαδρομές`** — Period chart + 3-col inline KPI strip + `Διαδρομές | Αναλυτικά` toggle (flat trip history rows vs route/speed analytics).
-4. **`Αρχείο`** — `Έγγραφα & λήξεις` + `Βιβλίο σέρβις & έξοδα` (flat grouped rows -> in-place action sheets).
+2. **`Συντήρηση`** — `Γρήγοροι έλεγχοι` (+ `Προσθήκη` for custom periodic checks; built-ins: Λάδι if non-EV, Ελαστικά, Μπαταρία 12V, Υγραέριο LPG if applicable) + `Πρόγραμμα σέρβις` (includes 10-year LPG tank expiry for LPG vehicles; flat grouped rows -> hybrid sheets).
+3. **`Διαδρομές`** — Period chart + 3-col animated inline KPI strip + `Διαδρομές | Αναλυτικά` toggle (flat trip history rows vs route/speed analytics).
+4. **`Αρχείο`** — `Έγγραφα & λήξεις` + `Βιβλίο σέρβις & έξοδα` (flat grouped rows -> hybrid sheets).
+
+---
+
+## 6. Motion, Hybrid Sheets & Tactile Controls (v2.2.0)
+
+- **Directional Tab & Screen Motion (`AppMotion.kt`)**:
+  - Bottom tabs slide & crossfade directionally (`210ms`, `DECELERATE_EMPHASIZED`) with a single gliding top accent indicator (`220ms`, `FAST_OUT_SLOW_IN`) and subtle icon pop.
+  - Segmented controls slide a single active pill behind labels (`200ms`).
+  - `← Ρυθμίσεις` uses directional slide + fade (`220ms`).
+  - All motion respects Android's `ANIMATOR_DURATION_SCALE` (Remove Animations).
+- **Hybrid Integrated Sheets (`AppSheet.kt`)**:
+  - **`CONTAINER_EXPAND`** for quick edits, row actions, details, and confirmations: expands visually from the exact tapped `anchor: View` coordinates (`240ms`) and collapses back (`175ms`).
+  - **`BOTTOM_SHEET`** for richer multi-field editors: bottom-anchored `24dp` top corners, drag handle, swipe-down dismiss, and sticky `Ακύρωση` / `Αποθήκευση` footer.
+  - **`AppSnackbar`** replaces transient `Toast` confirmations with Undo (`Αναίρεση`) support for 1-tap logs and deletions.
+- **Keyboard-Free Tactile Inputs (`TactileControls.kt`)**:
+  - Prefer `RulerSliderView` (horizontal vernier ruler with fling & haptics), press-and-hold accelerating `Stepper`, `AlarmWheelPicker` (year/discrete), reusable 6-reel `OdometerDrumPicker`, `HueColorSliderView`, and smart history/preset chips over raw numeric `EditText`s. Keep a subtle `⌨` fallback toggle for exact rare values.

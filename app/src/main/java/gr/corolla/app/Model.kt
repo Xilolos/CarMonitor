@@ -313,8 +313,52 @@ data class BackupPreview(
     val itemsCount: Int,
     val documentsCount: Int,
     val serviceLogCount: Int,
-    val tripsCount: Int
+    val tripsCount: Int,
+    val customChecksCount: Int = 0
 )
+
+data class CustomCheckItem(
+    val id: String,
+    val name: String,
+    val intervalKm: Int? = null,
+    val intervalDays: Int? = null,
+    val lastCheckKm: Double? = null,
+    val lastCheckEpochDay: Long? = null,
+    val note: String = "",
+    val notifiedSoonCycleKey: String? = null,
+    val notifiedOverdueCycleKey: String? = null
+) {
+    fun cycleKey(): String {
+        val kmPart = lastCheckKm?.roundToLong()?.toString() ?: "none"
+        val dayPart = lastCheckEpochDay?.toString() ?: "none"
+        return "${kmPart}_${dayPart}_${intervalKm ?: 0}_${intervalDays ?: 0}"
+    }
+}
+
+data class CustomCheckEvaluation(
+    val check: CustomCheckItem,
+    val status: MaintenanceStatus,
+    val remainingKm: Double?,
+    val remainingDays: Long?
+)
+
+data class CustomCheckPreset(
+    val name: String,
+    val intervalKm: Int?,
+    val intervalDays: Int?
+)
+
+object CustomCheckPresets {
+    val ALL: List<CustomCheckPreset> = listOf(
+        CustomCheckPreset("Πίεση ελαστικών", null, 30),
+        CustomCheckPreset("Υγρό υαλοκαθαριστήρων", null, 30),
+        CustomCheckPreset("Στάθμη ψυκτικού υγρού", 2000, 60),
+        CustomCheckPreset("Στάθμη υγρών φρένων", 5000, 90),
+        CustomCheckPreset("Φώτα & υαλοκαθαριστήρες", null, 60),
+        CustomCheckPreset("Ρεζέρβα / Κιτ επισκευής", null, 90),
+        CustomCheckPreset("Καθαρισμός A/C", null, 180)
+    )
+}
 
 data class LpgTankState(
     val enabled: Boolean = false,
@@ -510,6 +554,9 @@ object DefaultMaintenanceItems {
                 items.add(MaintenanceItem("drive_belts", "Έλεγχος ιμάντα παρελκομένων", 30000, 24, null, null, null))
                 items.add(MaintenanceItem("coolant", "Ψυκτικό υγρό κινητήρα", 60000, 48, null, null, null))
                 items.add(MaintenanceItem("gearbox_oil", "Βαλβολίνες κιβωτίου", 60000, 48, null, null, null))
+                if (fuelType == FuelType.PETROL_LPG) {
+                    items.add(MaintenanceItem("lpg_tank", "Δεξαμενή υγραερίου (10ετία)", null, 120, null, null, null))
+                }
             }
 
             FuelType.DIESEL -> {
@@ -523,6 +570,9 @@ object DefaultMaintenanceItems {
                 items.add(MaintenanceItem("drive_belts", "Έλεγχος ιμάντα παρελκομένων", 30000, 24, null, null, null))
                 items.add(MaintenanceItem("coolant", "Ψυκτικό υγρό κινητήρα", 60000, 48, null, null, null))
                 items.add(MaintenanceItem("gearbox_oil", "Βαλβολίνες κιβωτίου", 60000, 48, null, null, null))
+                if (fuelType == FuelType.PETROL_LPG) {
+                    items.add(MaintenanceItem("lpg_tank", "Δεξαμενή υγραερίου (10ετία)", null, 120, null, null, null))
+                }
             }
 
             FuelType.HYBRID -> {
@@ -573,9 +623,6 @@ object DefaultDocuments {
         }
         docs.add(CarDocument("insurance", "Ασφάλεια οχήματος", null, 6, 15))
         docs.add(CarDocument("road_tax", "Τέλη κυκλοφορίας", null, 12, 30))
-        if (fuelType == FuelType.PETROL_LPG) {
-            docs.add(CarDocument("lpg_tank", "Δεξαμενή υγραερίου (10ετία)", null, 120, 90))
-        }
         return docs
     }
 }

@@ -20,7 +20,8 @@ data class BackupPayload(
     val parkingSpot: ParkingSpot?,
     val lpgTankState: LpgTankState = LpgTankState(),
     val vehicleProfile: VehicleProfile = VehicleProfile(),
-    val appearance: AppAppearance = AppAppearance()
+    val appearance: AppAppearance = AppAppearance(),
+    val customChecks: List<CustomCheckItem> = emptyList()
 )
 
 object JsonCodec {
@@ -105,6 +106,16 @@ object JsonCodec {
         }
     }
 
+    fun encodeCustomChecks(checks: List<CustomCheckItem>): String = customChecksToArray(checks).toString()
+
+    fun decodeCustomChecks(raw: String): List<CustomCheckItem> {
+        return try {
+            arrayToCustomChecks(JSONArray(raw))
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     fun encodeBackup(payload: BackupPayload): String {
         val root = JSONObject()
         root.put("schemaVersion", 1)
@@ -127,6 +138,7 @@ object JsonCodec {
         payload.parkingSpot?.let { root.put("parkingSpot", parkingToObject(it)) }
         root.put("vehicleProfile", vehicleProfileToObject(payload.vehicleProfile))
         root.put("appearance", appearanceToObject(payload.appearance))
+        root.put("customChecks", customChecksToArray(payload.customChecks))
         return root.toString(2)
     }
 
@@ -191,6 +203,11 @@ object JsonCodec {
                     objectToAppearance(root.getJSONObject("appearance"))
                 } else {
                     AppAppearance()
+                },
+                customChecks = if (root.has("customChecks") && !root.isNull("customChecks")) {
+                    arrayToCustomChecks(root.getJSONArray("customChecks"))
+                } else {
+                    emptyList()
                 }
             )
         } catch (_: Exception) {
@@ -657,6 +674,54 @@ object JsonCodec {
             surfaceStyle = SurfaceStylePref.fromKey(optNullableString(obj, "surfaceStyle")),
             odometerStyle = OdometerStyle.fromKey(optNullableString(obj, "odometerStyle"))
         )
+    }
+
+    private fun customChecksToArray(checks: List<CustomCheckItem>): JSONArray {
+        val arr = JSONArray()
+        for (check in checks) {
+            val obj = JSONObject()
+            obj.put("id", check.id)
+            obj.put("name", check.name)
+            check.intervalKm?.let { obj.put("intervalKm", it) }
+            check.intervalDays?.let { obj.put("intervalDays", it) }
+            check.lastCheckKm?.let { obj.put("lastCheckKm", it) }
+            check.lastCheckEpochDay?.let { obj.put("lastCheckEpochDay", it) }
+            if (check.note.isNotEmpty()) obj.put("note", check.note)
+            check.notifiedSoonCycleKey?.let { obj.put("notifiedSoonCycleKey", it) }
+            check.notifiedOverdueCycleKey?.let { obj.put("notifiedOverdueCycleKey", it) }
+            arr.put(obj)
+        }
+        return arr
+    }
+
+    private fun arrayToCustomChecks(arr: JSONArray): List<CustomCheckItem> {
+        val result = ArrayList<CustomCheckItem>(arr.length())
+        for (i in 0 until arr.length()) {
+            try {
+                val obj = arr.getJSONObject(i)
+                val name = obj.getString("name").trim()
+                if (name.isEmpty()) continue
+                val intervalKm = optNullableInt(obj, "intervalKm")?.takeIf { it > 0 }
+                val intervalDays = optNullableInt(obj, "intervalDays")?.takeIf { it > 0 }
+                val lastKm = optNullableDouble(obj, "lastCheckKm")?.takeIf { it.isFinite() && it >= 0.0 }
+                result.add(
+                    CustomCheckItem(
+                        id = obj.getString("id"),
+                        name = name,
+                        intervalKm = intervalKm,
+                        intervalDays = intervalDays,
+                        lastCheckKm = lastKm,
+                        lastCheckEpochDay = optNullableLong(obj, "lastCheckEpochDay"),
+                        note = obj.optString("note", ""),
+                        notifiedSoonCycleKey = optNullableString(obj, "notifiedSoonCycleKey"),
+                        notifiedOverdueCycleKey = optNullableString(obj, "notifiedOverdueCycleKey")
+                    )
+                )
+            } catch (_: Exception) {
+                // Skip malformed entry instead of dropping the whole list.
+            }
+        }
+        return result
     }
 
     private fun optNullableInt(obj: JSONObject, key: String): Int? =

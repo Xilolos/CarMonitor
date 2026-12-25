@@ -2,6 +2,7 @@ package gr.corolla.app
 
 import android.content.Context
 import android.content.SharedPreferences
+import java.time.LocalDate
 import java.util.UUID
 
 class PrefsRepository(context: Context) {
@@ -28,7 +29,7 @@ class PrefsRepository(context: Context) {
             }
 
             val savedVersion = prefs.getInt(KEY_DEFAULTS_VERSION, 1)
-            if (savedVersion < CURRENT_DEFAULTS_VERSION) {
+            if (savedVersion < 3) {
                 val profile = getVehicleProfile()
                 val existing = getItems()
                 val untouched = existing.all {
@@ -37,8 +38,66 @@ class PrefsRepository(context: Context) {
                 if (untouched) {
                     saveItemsInternal(DefaultMaintenanceItems.forVehicle(profile.fuelType, profile.timingType))
                 }
+            }
+            if (savedVersion < CURRENT_DEFAULTS_VERSION) {
+                migrateLpgTankDocToMaintenanceLocked(addIfMissingForLpg = true)
                 prefs.edit().putInt(KEY_DEFAULTS_VERSION, CURRENT_DEFAULTS_VERSION).apply()
             }
+        }
+    }
+
+    private fun migrateLpgTankDocToMaintenanceLocked(addIfMissingForLpg: Boolean) {
+        val docs = getDocuments()
+        val items = getItems().toMutableList()
+        var docsChanged = false
+        var itemsChanged = false
+
+        val lpgDoc = docs.firstOrNull { it.id == "lpg_tank" }
+        if (lpgDoc != null) {
+            if (items.none { it.id == "lpg_tank" }) {
+                val months = (lpgDoc.renewalMonths ?: 120).coerceAtLeast(1)
+                val migratedLastDone = lpgDoc.expiryEpochDay?.let { expiry ->
+                    LocalDate.ofEpochDay(expiry).minusMonths(months.toLong()).toEpochDay()
+                }
+                items.add(
+                    MaintenanceItem(
+                        id = "lpg_tank",
+                        name = lpgDoc.name.ifBlank { "Δεξαμενή υγραερίου (10ετία)" },
+                        intervalKm = null,
+                        intervalMonths = months,
+                        lastDoneKm = null,
+                        lastDoneDateEpochDay = migratedLastDone,
+                        leadKmOverride = null
+                    )
+                )
+                itemsChanged = true
+            }
+            saveDocumentsInternal(docs.filterNot { it.id == "lpg_tank" })
+            docsChanged = true
+        }
+
+        if (addIfMissingForLpg &&
+            getVehicleProfile().fuelType == FuelType.PETROL_LPG &&
+            items.none { it.id == "lpg_tank" }
+        ) {
+            items.add(
+                MaintenanceItem(
+                    id = "lpg_tank",
+                    name = "Δεξαμενή υγραερίου (10ετία)",
+                    intervalKm = null,
+                    intervalMonths = 120,
+                    lastDoneKm = null,
+                    lastDoneDateEpochDay = null,
+                    leadKmOverride = null
+                )
+            )
+            itemsChanged = true
+        }
+
+        if (itemsChanged) {
+            saveItemsInternal(items)
+        } else if (docsChanged) {
+            // already saved documents above
         }
     }
 
@@ -442,6 +501,77 @@ class PrefsRepository(context: Context) {
         }
     }
 
+    fun getCustomChecks(): List<CustomCheckItem> {
+        synchronized(LOCK) {
+            val raw = prefs.getString(KEY_CUSTOM_CHECKS_JSON, null) ?: return emptyList()
+            return JsonCodec.decodeCustomChecks(raw)
+        }
+    }
+
+    fun saveCustomChecks(checks: List<CustomCheckItem>) {
+        synchronized(LOCK) {
+            prefs.edit().putString(KEY_CUSTOM_CHECKS_JSON, JsonCodec.encodeCustomChecks(checks)).apply()
+        }
+    }
+
+    fun upsertCustomCheck(check: CustomCheckItem) {
+        synchronized(LOCK) {
+            val list = getCustomChecks().toMutableList()
+            val idx = list.indexOfFirst { it.id == check.id }
+            if (idx >= 0) {
+                list[idx] = check
+            } else {
+                list.add(check)
+            }
+            prefs.edit().putString(KEY_CUSTOM_CHECKS_JSON, JsonCodec.encodeCustomChecks(list)).apply()
+        }
+    }
+
+    fun deleteCustomCheck(id: String) {
+        synchronized(LOCK) {
+            val updated = getCustomChecks().filterNot { it.id == id }
+            prefs.edit().putString(KEY_CUSTOM_CHECKS_JSON, JsonCodec.encodeCustomChecks(updated)).apply()
+        }
+    }
+
+    fun markCustomCheckDone(id: String, currentKm: Double, todayEpochDay: Long) {
+        synchronized(LOCK) {
+            val updated = getCustomChecks().map { check ->
+                if (check.id == id) {
+                    check.copy(
+                        lastCheckKm = currentKm,
+                        lastCheckEpochDay = todayEpochDay,
+                        notifiedSoonCycleKey = null,
+                        notifiedOverdueCycleKey = null
+                    )
+                } else {
+                    check
+                }
+            }
+            prefs.edit().putString(KEY_CUSTOM_CHECKS_JSON, JsonCodec.encodeCustomChecks(updated)).apply()
+        }
+    }
+
+    fun updateCustomCheckNotificationState(
+        id: String,
+        notifiedSoonCycleKey: String?,
+        notifiedOverdueCycleKey: String?
+    ) {
+        synchronized(LOCK) {
+            val updated = getCustomChecks().map { check ->
+                if (check.id == id) {
+                    check.copy(
+                        notifiedSoonCycleKey = notifiedSoonCycleKey,
+                        notifiedOverdueCycleKey = notifiedOverdueCycleKey
+                    )
+                } else {
+                    check
+                }
+            }
+            prefs.edit().putString(KEY_CUSTOM_CHECKS_JSON, JsonCodec.encodeCustomChecks(updated)).apply()
+        }
+    }
+
     fun exportBackupJson(): String {
         synchronized(LOCK) {
             val payload = BackupPayload(
@@ -461,7 +591,8 @@ class PrefsRepository(context: Context) {
                 parkingSpot = getParkingSpot(),
                 lpgTankState = getLpgTankState(),
                 vehicleProfile = getVehicleProfile(),
-                appearance = getAppAppearance()
+                appearance = getAppAppearance(),
+                customChecks = getCustomChecks()
             )
             return JsonCodec.encodeBackup(payload)
         }
@@ -637,7 +768,8 @@ class PrefsRepository(context: Context) {
             itemsCount = payload.items.size,
             documentsCount = payload.documents.size,
             serviceLogCount = payload.serviceLog.size,
-            tripsCount = payload.trips.size
+            tripsCount = payload.trips.size,
+            customChecksCount = payload.customChecks.size
         )
     }
 
@@ -665,6 +797,7 @@ class PrefsRepository(context: Context) {
             editor.putString(KEY_LPG_TANK_JSON, JsonCodec.encodeLpgTank(payload.lpgTankState))
             editor.putString(KEY_VEHICLE_PROFILE_JSON, JsonCodec.encodeVehicleProfile(payload.vehicleProfile))
             editor.putString(KEY_APPEARANCE_JSON, JsonCodec.encodeAppearance(payload.appearance))
+            editor.putString(KEY_CUSTOM_CHECKS_JSON, JsonCodec.encodeCustomChecks(payload.customChecks))
             if (payload.parkingSpot == null) {
                 editor.remove(KEY_PARKING_JSON)
             } else {
@@ -673,7 +806,8 @@ class PrefsRepository(context: Context) {
             editor.putBoolean(KEY_DEFAULTS_SEEDED, true)
             editor.putBoolean(KEY_DOCS_SEEDED, true)
             editor.putInt(KEY_DEFAULTS_VERSION, CURRENT_DEFAULTS_VERSION)
-            editor.apply()
+            editor.commit()
+            migrateLpgTankDocToMaintenanceLocked(addIfMissingForLpg = false)
         }
         return true
     }
@@ -714,7 +848,8 @@ class PrefsRepository(context: Context) {
         private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
         private const val KEY_SKIPPED_UPDATE_TAG = "skipped_update_tag"
         private const val KEY_ACTIVE_TRIP_CHECKPOINT = "active_trip_checkpoint_json"
-        private const val CURRENT_DEFAULTS_VERSION = 3
+        private const val KEY_CUSTOM_CHECKS_JSON = "custom_checks_json"
+        private const val CURRENT_DEFAULTS_VERSION = 4
         private const val MAX_TRIPS_STORED = 500
         const val DEFAULT_GLOBAL_LEAD_KM = 1000
     }

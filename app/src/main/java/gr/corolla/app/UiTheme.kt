@@ -11,6 +11,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
@@ -360,11 +361,11 @@ object UiTheme {
         labels: List<String>,
         initialIndex: Int,
         onSelected: (Int) -> Unit
-    ): Pair<LinearLayout, (Int) -> Unit> {
-        val track = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
+    ): Pair<FrameLayout, (Int) -> Unit> {
+        val count = labels.size.coerceAtLeast(1)
+        val pad = dp(context, 3)
+        val track = FrameLayout(context).apply {
             background = roundedRect(context, p.secondaryBtnBg, 12, p.cardBorder, 1)
-            val pad = dp(context, 3)
             setPadding(pad, pad, pad, pad)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -373,20 +374,63 @@ object UiTheme {
                 bottomMargin = dp(context, 12)
             }
         }
-        val items = ArrayList<TextView>(labels.size)
-        fun updateSelected(activeIdx: Int) {
+
+        val pill = View(context).apply {
+            background = roundedRect(context, p.cardBg, 9, p.cardBorder, 1)
+            layoutParams = FrameLayout.LayoutParams(0, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        var selectedIdx = initialIndex.coerceIn(0, (count - 1).coerceAtLeast(0))
+        val items = ArrayList<TextView>(count)
+
+        fun movePill(activeIdx: Int, animate: Boolean) {
+            val innerW = track.width - track.paddingLeft - track.paddingRight
+            if (innerW <= 0) return
+            val segW = innerW.toFloat() / count.toFloat()
+            val lp = pill.layoutParams as FrameLayout.LayoutParams
+            val targetW = segW.toInt().coerceAtLeast(1)
+            if (lp.width != targetW) {
+                lp.width = targetW
+                pill.layoutParams = lp
+            }
+            val targetX = activeIdx * segW
+            pill.animate().cancel()
+            if (animate && AppMotion.animationsEnabled(context) && track.isLaidOut) {
+                pill.animate()
+                    .translationX(targetX)
+                    .setDuration(200L)
+                    .setInterpolator(AppMotion.FAST_OUT_SLOW_IN)
+                    .start()
+            } else {
+                pill.translationX = targetX
+            }
+        }
+
+        fun updateSelected(activeIdx: Int, animate: Boolean) {
+            selectedIdx = activeIdx.coerceIn(0, (count - 1).coerceAtLeast(0))
             items.forEachIndexed { i, tv ->
-                if (i == activeIdx) {
-                    tv.background = roundedRect(context, p.cardBg, 9, p.cardBorder, 1)
+                if (i == selectedIdx) {
                     tv.setTextColor(p.textPrimary)
                     tv.typeface = Typeface.DEFAULT_BOLD
                 } else {
-                    tv.background = null
                     tv.setTextColor(p.textSecondary)
                     tv.typeface = Typeface.DEFAULT
                 }
             }
+            if (track.width > 0) {
+                movePill(selectedIdx, animate)
+            } else {
+                track.post { movePill(selectedIdx, false) }
+            }
         }
+
         labels.forEachIndexed { idx, label ->
             val tv = TextView(context).apply {
                 text = label
@@ -400,15 +444,26 @@ object UiTheme {
                 setPadding(dp(context, 6), dp(context, 8), dp(context, 6), dp(context, 8))
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 setOnClickListener {
-                    updateSelected(idx)
-                    onSelected(idx)
+                    if (selectedIdx != idx) {
+                        AppMotion.tickHaptic(this)
+                        updateSelected(idx, animate = true)
+                        onSelected(idx)
+                    }
                 }
             }
             items.add(tv)
-            track.addView(tv)
+            row.addView(tv)
         }
-        updateSelected(initialIndex.coerceIn(0, (labels.size - 1).coerceAtLeast(0)))
-        return track to ::updateSelected
+
+        track.addView(pill)
+        track.addView(row)
+        track.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if ((right - left) != (oldRight - oldLeft)) {
+                movePill(selectedIdx, animate = false)
+            }
+        }
+        updateSelected(selectedIdx, animate = false)
+        return track to { idx: Int -> updateSelected(idx, animate = track.isLaidOut) }
     }
 
     fun createButton(
@@ -539,6 +594,20 @@ object UiTheme {
         title: String,
         actionLabel: String? = null,
         onAction: (() -> Unit)? = null
+    ): LinearLayout = sectionHeaderRowAnchored(
+        context = context,
+        p = p,
+        title = title,
+        actionLabel = actionLabel,
+        onAction = onAction?.let { cb -> { _: View -> cb() } }
+    )
+
+    fun sectionHeaderRowAnchored(
+        context: Context,
+        p: ThemePalette,
+        title: String,
+        actionLabel: String? = null,
+        onAction: ((View) -> Unit)? = null
     ): LinearLayout {
         return LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -563,7 +632,7 @@ object UiTheme {
                     minHeight = dp(context, 40)
                     background = rippleBg(context, android.graphics.Color.TRANSPARENT, 8)
                     setPadding(dp(context, 10), dp(context, 6), dp(context, 10), dp(context, 6))
-                    setOnClickListener { onAction() }
+                    setOnClickListener { v -> onAction(v) }
                 })
             }
         }
@@ -579,6 +648,28 @@ object UiTheme {
         statusDotColor: Int? = null,
         showChevron: Boolean = true,
         onClick: (() -> Unit)? = null
+    ): LinearLayout = createListRowAnchored(
+        context = context,
+        p = p,
+        title = title,
+        subtitle = subtitle,
+        trailingText = trailingText,
+        trailingColor = trailingColor,
+        statusDotColor = statusDotColor,
+        showChevron = showChevron,
+        onClick = onClick?.let { cb -> { _: View -> cb() } }
+    )
+
+    fun createListRowAnchored(
+        context: Context,
+        p: ThemePalette,
+        title: String,
+        subtitle: String? = null,
+        trailingText: String? = null,
+        trailingColor: Int? = null,
+        statusDotColor: Int? = null,
+        showChevron: Boolean = true,
+        onClick: ((View) -> Unit)? = null
     ): LinearLayout {
         return LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -589,7 +680,7 @@ object UiTheme {
                 isClickable = true
                 isFocusable = true
                 background = rippleBg(context, android.graphics.Color.TRANSPARENT, 0)
-                setOnClickListener { onClick() }
+                setOnClickListener { v -> onClick(v) }
             }
             if (statusDotColor != null) {
                 addView(statusDot(context, statusDotColor, 8))

@@ -86,6 +86,26 @@ object MaintenanceChecker {
         }
     }
 
+    fun decideCustomCheckAction(
+        check: CustomCheckItem,
+        eval: CustomCheckEvaluation
+    ): CycleAlertAction {
+        val cycle = check.cycleKey()
+        return when (eval.status) {
+            MaintenanceStatus.OVERDUE ->
+                if (check.notifiedOverdueCycleKey != cycle) CycleAlertAction.NOTIFY_OVERDUE else CycleAlertAction.NO_OP
+            MaintenanceStatus.SOON ->
+                if (check.notifiedSoonCycleKey != cycle) CycleAlertAction.NOTIFY_SOON else CycleAlertAction.NO_OP
+            MaintenanceStatus.OK ->
+                if (check.notifiedSoonCycleKey != null || check.notifiedOverdueCycleKey != null) {
+                    CycleAlertAction.CLEAR_NOTIFIED
+                } else {
+                    CycleAlertAction.NO_OP
+                }
+            MaintenanceStatus.UNKNOWN -> CycleAlertAction.NO_OP
+        }
+    }
+
     fun checkAndNotify(
         context: Context,
         todayEpochDay: Long = LocalDate.now().toEpochDay()
@@ -103,6 +123,47 @@ object MaintenanceChecker {
         checkTiresAndBattery(context, prefs, odo, todayEpochDay)
         if (prefs.getLpgTankState().enabled) {
             checkLpgTank(context, prefs, odo)
+        }
+        checkCustomChecks(context, prefs, odo, todayEpochDay)
+    }
+
+    private fun checkCustomChecks(
+        context: Context,
+        prefs: PrefsRepository,
+        odo: Double,
+        todayEpochDay: Long
+    ) {
+        for (check in prefs.getCustomChecks()) {
+            val eval = MaintenanceEvaluator.evaluateCustomCheck(check, odo, todayEpochDay)
+            val cycle = check.cycleKey()
+            when (decideCustomCheckAction(check, eval)) {
+                CycleAlertAction.NOTIFY_OVERDUE -> {
+                    val posted = NotificationHelper.notifyCarAlert(
+                        context = context,
+                        key = "custom_check_${check.id}",
+                        title = "Ώρα για έλεγχο: ${check.name}",
+                        body = MaintenanceEvaluator.formatCustomCheckRemaining(eval)
+                    )
+                    if (posted) {
+                        prefs.updateCustomCheckNotificationState(check.id, cycle, cycle)
+                    }
+                }
+                CycleAlertAction.NOTIFY_SOON -> {
+                    val posted = NotificationHelper.notifyCarAlert(
+                        context = context,
+                        key = "custom_check_${check.id}",
+                        title = "Πλησιάζει έλεγχος: ${check.name}",
+                        body = MaintenanceEvaluator.formatCustomCheckRemaining(eval)
+                    )
+                    if (posted) {
+                        prefs.updateCustomCheckNotificationState(check.id, cycle, check.notifiedOverdueCycleKey)
+                    }
+                }
+                CycleAlertAction.CLEAR_NOTIFIED -> {
+                    prefs.updateCustomCheckNotificationState(check.id, null, null)
+                }
+                CycleAlertAction.NO_OP -> Unit
+            }
         }
     }
 

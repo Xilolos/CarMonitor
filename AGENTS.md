@@ -16,7 +16,7 @@
 | Project root | `/Users/giannis/Documents/Code/CorollaApp` (repo: `https://github.com/Xilolos/CarMonitor`) |
 | `applicationId` / `namespace` | Release: `gr.corolla.app` • Debug: `gr.corolla.app.debug` (namespace: `gr.corolla.app`) |
 | App name | Release: `CarMonitor` (`app/src/main/res/values/strings.xml`) • Debug: `CarMonitor Debug` (`app/src/debug/res/values/strings.xml`) |
-| Current version | `versionCode = 10`, `versionName = "2.1.0"` (Debug suffix `-debug`) (`app/build.gradle.kts`) |
+| Current version | `versionCode = 11`, `versionName = "2.2.0"` (Debug suffix `-debug`) (`app/build.gradle.kts`) |
 | SDK versions | `minSdk = 29`, `targetSdk = 34`, `compileSdk = 34` |
 | Toolchain | AGP `8.5.2`, Kotlin `1.9.24`, Gradle `8.7`, JDK `17` |
 | Gradle flags | `org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8`, `android.overridePathCheck=true`, `android.nonTransitiveRClass=true` |
@@ -49,30 +49,33 @@ export ANDROID_SDK_ROOT="/Users/giannis/Library/Android/sdk"
 If building on Windows under a non-ASCII path (e.g. `D:\Έγγραφα\...`), run Gradle through a temporary ASCII NTFS junction (`cmd /c mklink /J ...`) and remove it with `cmd /c rmdir` (never `Remove-Item -Recurse`).
 
 ### Latest Verified Build & Test Status (2026-12-25)
-- Command: `testDebugUnitTest assembleDebug assembleRelease --no-daemon --console=plain` -> **BUILD SUCCESSFUL** (0 Kotlin warnings).
-- Unit tests: **38/38 passed** (`0` failures, `0` errors, `0` skipped):
+- Command: `clean testDebugUnitTest assembleDebug assembleRelease --no-daemon --console=plain` -> **BUILD SUCCESSFUL** (0 Kotlin warnings).
+- Unit tests: **41/41 passed** (`0` failures, `0` errors, `0` skipped):
   - `app/build/test-results/testDebugUnitTest/TEST-gr.corolla.app.AppUpdaterTest.xml`: **4/4**
   - `app/build/test-results/testDebugUnitTest/TEST-gr.corolla.app.DistanceFilterTest.xml`: **4/4**
-  - `app/build/test-results/testDebugUnitTest/TEST-gr.corolla.app.JsonCodecTest.xml`: **7/7**
-  - `app/build/test-results/testDebugUnitTest/TEST-gr.corolla.app.MaintenanceEvaluatorTest.xml`: **23/23**
+  - `app/build/test-results/testDebugUnitTest/TEST-gr.corolla.app.JsonCodecTest.xml`: **8/8**
+  - `app/build/test-results/testDebugUnitTest/TEST-gr.corolla.app.MaintenanceEvaluatorTest.xml`: **25/25**
 - Output APKs (both verified with `apksigner verify`):
-  - Debug: `app/build/outputs/apk/debug/app-debug.apk` / `CarMonitor-v2.1.0-debug.apk` (`3,891,960` bytes, `gr.corolla.app.debug`, `versionCode = 10`, `versionName = "2.1.0-debug"`).
-  - Release (R8 minified + resource shrunk + signed): `app/build/outputs/apk/release/app-release.apk` / `CarMonitor-v2.1.0-release.apk` (`378,793` bytes, `gr.corolla.app`, `versionCode = 10`, `versionName = "2.1.0"`).
+  - Debug: `app/build/outputs/apk/debug/app-debug.apk` / `CarMonitor-v2.2.0-debug.apk` (`3,329,332` bytes, `gr.corolla.app.debug`, `versionCode = 11`, `versionName = "2.2.0-debug"`).
+  - Release (R8 minified + resource shrunk + signed): `app/build/outputs/apk/release/app-release.apk` / `CarMonitor-v2.2.0-release.apk` (`450,157` bytes, `gr.corolla.app`, `versionCode = 11`, `versionName = "2.2.0"`).
 
 ---
 
 ## 3. Complete File Map
 
-### Kotlin Sources (`app/src/main/java/gr/corolla/app/` — 27 files)
+### Kotlin Sources (`app/src/main/java/gr/corolla/app/` — 30 files)
 | File | Responsibility |
 | --- | --- |
+| `AppMotion.kt` | Motion engine (`FAST_OUT_SLOW_IN`, `DECELERATE_EMPHASIZED`, `ACCELERATE_EXIT`), `animationsEnabled` check respecting Android Remove Animations, `CLOCK_TICK`/`CONFIRM` haptics, directional tab/screen slides, KPI value count-up, odometer style morph, and nav icon pop. |
+| `AppSheet.kt` | Hybrid in-app overlay system (`SheetMode.CONTAINER_EXPAND` originating from tapped `anchor: View` coordinates + `SheetMode.BOTTOM_SHEET` with drag handle & swipe-down dismiss), sticky footer, inline error banner, and `AppSnackbar` with `Αναίρεση` (Undo). |
+| `TactileControls.kt` | Keyboard-free pure-Android custom controls: `RulerSliderView` (scrollable vernier ruler with fling & haptics), `createRulerField` (with optional `⌨` fallback & presets), `createIntStepper`/`createDoubleStepper` (press-and-hold acceleration), `createAlarmWheelPicker` (year/discrete wheel), `createDualKmWheel`, reusable 6-reel `createOdometerDrumPicker`, `HueColorSliderView` (rainbow HSV bar), `createChipStrip`, and `createStyledInput`. |
 | `CorollaApp.kt` | `Application` entry point: ensures notification channels, seeds defaults, syncs maintenance alarm schedule, and recovers any interrupted trip checkpoint on `AppExecutors.io`. |
 | `AppExecutors.kt` | Single background IO executor (`CarMonitor-IO`) and main-thread dispatcher (`runOnMain`). |
 | `AppUpdater.kt` | Pure-framework GitHub Releases auto-updater (`UpdateChannel.DEBUG` / `RELEASE`, `parseVersionCodeFromBody`, `parseSemVer`, `isRemoteNewer`, `selectLatestReleaseForChannel`), throttled HTTPS check (6h), redirect-safe HTTPS APK download with ZIP/APK magic validation, and `PackageInstaller` session commit. |
 | `UpdateInstallReceiver.kt` | Unexported `BroadcastReceiver` handling `PackageInstaller.EXTRA_STATUS` (`STATUS_PENDING_USER_ACTION` sanitized intent launch, success/conflict/storage/aborted Greek feedback). |
 | `OdometerView.kt` | Custom `Canvas` realistic automotive odometer with 4 selectable instrument styles (`MECHANICAL` rolling drums + ivory tenths reel + roll animation, `DIGITAL_LCD` chamfered 7-segment with ghost traces, `OPTITRON` glowing dial with ticks, `COCKPIT` clean digital), glass sheen, live `GPS LIVE`/`TRIP` strip, and TalkBack accessibility. |
-| `MainActivity.kt` | Clean v2.1.0 single-activity UI adhering to `DESIGN.md`: 4 unmistakable bottom tabs (`Αρχική`, `Συντήρηση`, `Διαδρομές`, `Αρχείο`) + dedicated full-screen `← Ρυθμίσεις` (top-right gear icon, honors system Back). Hero `OdometerView` sits directly on canvas, flat `createGroupedSurface` + `insetDivider` rows (zero left accent bars, zero nested card soup, zero 3-button stacks), in-place Action Sheets (no silent tab teleporting), compact Drive Control Bar, conditional LPG/Oil rows, first-run Vehicle Setup Wizard, async SAF backup, lazy `maintenanceTabDirty`, and throttled auto-update check. |
-| `AppDialogs.kt` | All modal dialogs including in-place Action Sheets (`showMaintenanceItemActionsDialog`, `showDocumentActionsDialog`, `showServiceLogActionsDialog`, `showQuickCheckSheet`), `showVehicleSetupWizard`, `showOdometerStylePickerDialog`, 6-wheel odometer, maintenance/oil/tires/battery/LPG editors, `showVehicleInfoDialog`, `showEditVehicleProfileDialog`, `showAppearanceDialog`, `showUpdateAvailableDialog`, BT picker, date pickers, and `showTripDetailDialog`. |
+| `MainActivity.kt` | Clean v2.2.0 single-activity UI adhering to `DESIGN.md`: root `FrameLayout` hosting `AppSnackbar`, 4 bottom tabs with single sliding accent indicator pill & directional slide transitions, dedicated full-screen `← Ρυθμίσεις` with slide transition (honors system Back), anchor-view origin passing into all sheets, animated KPI counters, animated odometer style switch, LPG refuel & user-extensible Custom Periodic Checks in `Συντήρηση` (`+ Προσθήκη`) and `Χρειάζεται προσοχή`. |
+| `AppDialogs.kt` | All modal flows migrated to hybrid `AppSheet` (`CONTAINER_EXPAND` + `BOTTOM_SHEET`) with tactile keyboard-free controls (`RulerSliderView`, `Stepper`, `AlarmWheelPicker`, 6-reel `OdometerDrumPicker`, `HueColorSliderView`, recent-workshop & oil-grade chips) and Undo Snackbar support, including `showCustomCheckActionsSheet`, `showCustomCheckEditorSheet`, `showConfirmSheet`, `showVehicleSetupWizard`, `showOdometerStylePickerDialog`, `showAppearanceDialog`, `showUpdateAvailableDialog`, BT picker, and `showTripDetailDialog`. |
 | `Model.kt` | Pure data models & enums including `FuelType`, `TimingType`, `OdometerStyle`, universal `VehicleProfile` (`make`, `model`, `fuelType`, `timingType`, `resolvedDisplayName()`, `subtitleLine()`), `DefaultMaintenanceItems.forVehicle(...)`, `DefaultDocuments.forVehicle(...)`, `ActiveTripCheckpoint`, `AppAppearance` (with `odometerStyle`), etc. |
 | `PrefsRepository.kt` | Thread-safe (`synchronized(LOCK)` throughout) `SharedPreferences` (`corolla_e110_prefs`) repository including `isVehicleConfigured()`, `applyVehicleSetup(...)`, odometer, BT, items, docs, service log, trips (max 500), parking, oil, tires/battery, LPG (default `enabled = false` for non-LPG), profile, appearance, updater prefs, and `activeTripCheckpoint` recovery. |
 | `JsonCodec.kt` | Backwards-compatible, per-item fault-tolerant `org.json` encoder/decoder with finite/range numeric validation, legacy `fuelType` inference from `fuel` text, `odometerStyle` support, `MAX_BACKUP_BYTES = 10_000_000`, and `ActiveTripCheckpoint` encode/decode. |
@@ -108,11 +111,11 @@ If building on Windows under a non-ASCII path (e.g. `D:\Έγγραφα\...`), ru
 - `android:allowBackup="false"`.
 - Components: `MainActivity`, `TrackingService` (`location`), `CarCompanionService`, `BluetoothWakeReceiver`, `BootReceiver`, `MaintenanceAlarmReceiver`, `UpdateInstallReceiver`.
 
-### Unit Tests (`app/src/test/java/gr/corolla/app/` — 4 files, 38 tests total)
+### Unit Tests (`app/src/test/java/gr/corolla/app/` — 4 files, 41 tests total)
 - `AppUpdaterTest.kt` (4 tests)
 - `DistanceFilterTest.kt` (4 tests)
-- `JsonCodecTest.kt` (7 tests)
-- `MaintenanceEvaluatorTest.kt` (23 tests)
+- `JsonCodecTest.kt` (8 tests)
+- `MaintenanceEvaluatorTest.kt` (25 tests)
 
 ---
 
@@ -189,3 +192,4 @@ If building on Windows under a non-ASCII path (e.g. `D:\Έγγραφα\...`), ru
 | 2026-12-25 | v1.5.0 (`versionCode 8`): macOS JDK 17 + SDK 34 build restored, signed R8 Release + coexisting Debug variant (`gr.corolla.app.debug`), pure-framework GitHub Auto-Updater (`AppUpdater` + `UpdateInstallReceiver`), security/ANR hardening (`allowBackup="false"`, `RECEIVER_NOT_EXPORTED`, `AppExecutors`, per-item fault-tolerant `JsonCodec`, `synchronized(LOCK)`, non-overlapping notif IDs, tunnel `movingSeconds`, `ActiveTripCheckpoint` recovery, lazy Tab 2 refresh), GitHub Actions CI, and `JsonCodecTest` + `AppUpdaterTest`. | 36/36 |
 | 2026-12-25 | v2.0.0 (`versionCode 9`): Universal multi-car transformation (`CarMonitor`), universal speedometer/odometer app icon + tab icons, `FuelType`/`TimingType` tailored schedules & conditional LPG/Oil cards, first-run Vehicle Setup Wizard, realistic 4-style custom Canvas `OdometerView` with live preview picker, clean segmented UI redesign across all 4 tabs, legacy LPG backup inference, and expanded unit tests. | 38/38 |
 | 2026-12-25 | v2.1.0 (`versionCode 10`): Anti-AI-slop UX & Information Architecture overhaul following `DESIGN.md` + installed `impeccable` / `frontend-design` skills: removed all left colored accent bars, nested cards, 3-button row stacks, and silent tab jumps; introduced dedicated 1-tap `← Ρυθμίσεις` screen (top-right gear icon + system Back), flat `createGroupedSurface` + `insetDivider` rows with `8dp` status dots, in-place Action Sheets, and compact Home cockpit around `OdometerView`. | 38/38 |
+| 2026-12-25 | v2.2.0 (`versionCode 11`): Full Motion System (`AppMotion.kt` directional tab/screen slides, sliding bottom-nav indicator & segmented control pills, KPI counting, odometer style morph, haptics), Hybrid Integrated Sheets (`AppSheet.kt` origin `CONTAINER_EXPAND` + swipeable `BOTTOM_SHEET`, `AppSnackbar` with Undo), keyboard-free Tactile Controls (`TactileControls.kt` `RulerSliderView`, accelerating `Stepper`, `AlarmWheelPicker`, 6-reel `OdometerDrumPicker`, `HueColorSliderView`, recent-workshop/oil chips), migrated LPG 10-year tank from Documents to Maintenance (`CURRENT_DEFAULTS_VERSION = 4`), and added user-extensible Custom Periodic Checks (`CustomCheckItem` + presets + notifications + backup JSON). | 41/41 |

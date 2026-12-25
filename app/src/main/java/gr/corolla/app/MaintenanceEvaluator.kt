@@ -1060,4 +1060,100 @@ object MaintenanceEvaluator {
             else -> "Απομένουν $days ημέρες"
         }
     }
+
+    fun evaluateCustomCheck(
+        check: CustomCheckItem,
+        currentOdometerKm: Double,
+        todayEpochDay: Long
+    ): CustomCheckEvaluation {
+        var remainingKm: Double? = null
+        var kmStatus: MaintenanceStatus? = null
+        if (check.intervalKm != null && check.intervalKm > 0 && check.lastCheckKm != null) {
+            val rem = (check.lastCheckKm + check.intervalKm) - currentOdometerKm
+            val soonThreshold = (check.intervalKm * 0.15).coerceIn(100.0, 500.0)
+            remainingKm = rem
+            kmStatus = when {
+                rem <= 0.0 -> MaintenanceStatus.OVERDUE
+                rem <= soonThreshold -> MaintenanceStatus.SOON
+                else -> MaintenanceStatus.OK
+            }
+        }
+
+        var remainingDays: Long? = null
+        var dayStatus: MaintenanceStatus? = null
+        if (check.intervalDays != null && check.intervalDays > 0 && check.lastCheckEpochDay != null) {
+            val rem = (check.lastCheckEpochDay + check.intervalDays.toLong()) - todayEpochDay
+            val soonThreshold = (check.intervalDays.toLong() / 5L).coerceIn(3L, 14L)
+            remainingDays = rem
+            dayStatus = when {
+                rem <= 0L -> MaintenanceStatus.OVERDUE
+                rem <= soonThreshold -> MaintenanceStatus.SOON
+                else -> MaintenanceStatus.OK
+            }
+        }
+
+        val combined = listOfNotNull(kmStatus, dayStatus).minByOrNull { it.ordinal }
+            ?: MaintenanceStatus.UNKNOWN
+        return CustomCheckEvaluation(
+            check = check,
+            status = combined,
+            remainingKm = remainingKm,
+            remainingDays = remainingDays
+        )
+    }
+
+    fun evaluateCustomChecksSorted(
+        checks: List<CustomCheckItem>,
+        currentOdometerKm: Double,
+        todayEpochDay: Long
+    ): List<CustomCheckEvaluation> {
+        return checks
+            .map { evaluateCustomCheck(it, currentOdometerKm, todayEpochDay) }
+            .sortedWith(
+                compareBy<CustomCheckEvaluation> { it.status.ordinal }
+                    .thenBy { eval ->
+                        val kmRatio = eval.remainingKm?.let { rem ->
+                            val interval = (eval.check.intervalKm ?: 1).coerceAtLeast(1).toDouble()
+                            rem / interval
+                        }
+                        val dayRatio = eval.remainingDays?.let { rem ->
+                            val interval = (eval.check.intervalDays ?: 1).coerceAtLeast(1).toDouble()
+                            rem / interval
+                        }
+                        listOfNotNull(kmRatio, dayRatio).minOrNull() ?: Double.MAX_VALUE
+                    }
+                    .thenBy { it.check.name.lowercase(GREEK_LOCALE) }
+            )
+    }
+
+    fun formatCustomCheckInterval(check: CustomCheckItem): String {
+        val parts = ArrayList<String>(2)
+        check.intervalKm?.let { if (it > 0) parts.add(formatKmWhole(it)) }
+        check.intervalDays?.let { d ->
+            if (d > 0) parts.add(if (d == 1) "1 ημέρα" else "$d ημέρες")
+        }
+        return if (parts.isEmpty()) "Χωρίς όριο" else "Κάθε ${parts.joinToString(" / ")}"
+    }
+
+    fun formatCustomCheckRemaining(eval: CustomCheckEvaluation): String {
+        if (eval.status == MaintenanceStatus.UNKNOWN) {
+            return "Δεν έχει καταχωρηθεί έλεγχος"
+        }
+        val parts = ArrayList<String>(2)
+        eval.remainingKm?.let { rem ->
+            if (rem <= 0.0) {
+                parts.add("Υπέρβαση ${formatKmWhole(abs(rem).roundToLong())}")
+            } else {
+                parts.add("Σε ${formatKmWhole(rem.roundToLong())}")
+            }
+        }
+        eval.remainingDays?.let { days ->
+            when {
+                days < 0L -> parts.add("Υπέρβαση ${abs(days)} ημ.")
+                days == 0L -> parts.add("Σήμερα")
+                else -> parts.add("Σε $days ημ.")
+            }
+        }
+        return parts.joinToString(" • ")
+    }
 }
