@@ -6,7 +6,7 @@
 
 **Ελαφρύς, 100% offline βοηθός οχήματος για Android — σχεδιασμένος για κάθε αυτοκίνητο, με αυτόματη καταγραφή χιλιομέτρων, συντήρηση, έγγραφα και υποστήριξη πολλών ανεξάρτητων οχημάτων.**
 
-[![Release v1.0.0](https://img.shields.io/badge/release-v1.0.0-EB0A1E?style=flat-square&logo=github)](https://github.com/Xilolos/CarMonitor/releases/latest)
+[![Release v1.1.0](https://img.shields.io/badge/release-v1.1.0-EB0A1E?style=flat-square&logo=github)](https://github.com/Xilolos/CarMonitor/releases/latest)
 [![Pre-release v1.1.0-debug](https://img.shields.io/badge/debug-v1.1.0--debug-0072CE?style=flat-square&logo=github)](https://github.com/Xilolos/CarMonitor/releases/tag/v1.1.0-debug)
 [![Android 10+](https://img.shields.io/badge/Android-10%2B%20(API%2029–34)-3DDC84?style=flat-square&logo=android&logoColor=white)](#εγκατάσταση--ενημερώσεις)
 [![Kotlin 1.9.24](https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](#αρχιτεκτονική--δομή-έργου)
@@ -32,7 +32,7 @@
 
 - **Για κάθε αυτοκίνητο**: Βενζίνη, Βενζίνη/LPG, Diesel, Υβριδικό (Hybrid) ή Ηλεκτρικό (EV), με καδένα ή ιμάντα χρονισμού.
 - **0% μπαταρία σε αναμονή**: Το GPS δεν τρέχει ποτέ μόνιμα στο παρασκήνιο — ενεργοποιείται αυτόματα μόνο όταν συνδέεται το Bluetooth του οχήματος.
-- **Πολλά ανεξάρτητα οχήματα** *(v1.1.0-debug)*: Κάθε αυτοκίνητο έχει δικό του οδόμετρο, στυλ καντράν, χρώμα έμφασης, σέρβις, έγγραφα, διαδρομές, στάθμευση και συσκευή Bluetooth.
+- **Πολλά ανεξάρτητα οχήματα**: Κάθε αυτοκίνητο έχει δικό του οδόμετρο, στυλ καντράν, χρώμα έμφασης, σέρβις, έγγραφα, διαδρομές, στάθμευση και συσκευή Bluetooth.
 - **Σχεδίαση χωρίς οπτικό θόρυβο**: Επίπεδες ομαδοποιημένες επιφάνειες, λεπτά inset dividers, `8dp` status dots, in-place Action Sheets και χειριστήρια χωρίς πληκτρολόγιο (δείτε το [DESIGN.md](DESIGN.md)).
 
 ---
@@ -77,7 +77,7 @@
   <img src="docs/images/garage-and-controls.png" alt="Multi-Vehicle Garage και χειριστήρια χωρίς πληκτρολόγιο" width="100%" />
 </p>
 
-- **Multi-Vehicle Garage** *(v1.1.0-debug)*:
+- **Multi-Vehicle Garage**:
   - Πατήστε πάνω αριστερά στο όνομα του οχήματος (`▾`) ή στις **Ρυθμίσεις → Όχημα → Οχήματα / Εναλλαγή** για να δείτε όλα τα οχήματά σας με τη χρωματιστή κουκκίδα τους, το στυλ καντράν, τα km και το πλήθος εκκρεμοτήτων.
   - Προσθήκη νέου αυτοκινήτου με δημοφιλείς μάρκες, ροδέλα έτους, ζωντανή προεπισκόπηση του προγράμματος σέρβις, αρχικά χιλιόμετρα, διαφορετικό στυλ καντράν και accent χρώμα.
   - Ασφαλής διαγραφή οχήματος (όταν υπάρχουν >1) με επιβεβαίωση, χωρίς να επηρεάζονται τα υπόλοιπα.
@@ -130,8 +130,8 @@
 
 | Κανάλι | Package ID | Τρέχουσα έκδοση | APK |
 | --- | --- | --- | --- |
-| **Stable Release** | `gr.corolla.app` | [`v1.0.0`](https://github.com/Xilolos/CarMonitor/releases/latest) (`versionCode 15`) | Signed & R8 minified (`~486 KB`) |
-| **Debug Pre-release** | `gr.corolla.app.debug` | [`v1.1.0-debug`](https://github.com/Xilolos/CarMonitor/releases/tag/v1.1.0-debug) (`versionCode 16`) | Περιλαμβάνει Multi-Vehicle Garage |
+| **Stable Release** | `gr.corolla.app` | [`v1.1.0`](https://github.com/Xilolos/CarMonitor/releases/latest) (`versionCode 16`) | Signed & R8 minified (`~512 KB`, `CarMonitor-v1.1.0-release.apk`) |
+| **Debug Pre-release** | `gr.corolla.app.debug` | [`v1.1.0-debug`](https://github.com/Xilolos/CarMonitor/releases/tag/v1.1.0-debug) (`versionCode 16`) | Debug build για παράλληλες δοκιμές |
 
 - **Εγκατάσταση**: Κατεβάστε το APK από το παραπάνω link, ανοίξτε το στο κινητό σας Android 10+ και επιτρέψτε την εγκατάσταση από αυτή την πηγή.
 - **Ενσωματωμένος Auto-Updater (`AppUpdater`)**: Η εφαρμογή ελέγχει αυτόματα τις εκδόσεις του GitHub (ανά 6 ώρες) και χειροκίνητα από τις **Ρυθμίσεις → Δεδομένα & εφαρμογή → Έλεγχος ενημερώσεων**, κατεβάζει με ασφάλεια (HTTPS + έλεγχος υπογραφής ZIP/APK) και εγκαθιστά μέσω `PackageInstaller`.
