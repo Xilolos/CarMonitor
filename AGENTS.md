@@ -16,7 +16,7 @@
 | Project root | `/Users/giannis/Documents/Code/CorollaApp` (repo: `https://github.com/Xilolos/CarMonitor`) |
 | `applicationId` / `namespace` | Release: `gr.corolla.app` • Debug: `gr.corolla.app.debug` (namespace: `gr.corolla.app`) |
 | App name | Release: `CarMonitor` (`app/src/main/res/values/strings.xml`) • Debug: `CarMonitor Debug` (`app/src/debug/res/values/strings.xml`) |
-| Current version | `versionCode = 14`, `versionName = "2.4.0"` (Debug suffix `-debug`) (`app/build.gradle.kts`) |
+| Current version | `versionCode = 15`, `versionName = "1.0.0"` (Debug suffix `-debug`) (`app/build.gradle.kts`) |
 | SDK versions | `minSdk = 29`, `targetSdk = 34`, `compileSdk = 34` |
 | Toolchain | AGP `8.5.2`, Kotlin `1.9.24`, Gradle `8.7`, JDK `17` |
 | Gradle flags | `org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8`, `android.overridePathCheck=true`, `android.nonTransitiveRClass=true` |
@@ -57,8 +57,8 @@ If building on Windows under a non-ASCII path (e.g. `D:\Έγγραφα\...`), ru
   - `app/build/test-results/testDebugUnitTest/TEST-gr.corolla.app.MaintenanceEvaluatorTest.xml`: **25/25**
   - `app/build/test-results/testDebugUnitTest/TEST-gr.corolla.app.OnboardingLogicTest.xml`: **3/3**
 - Output APKs (both verified with `apksigner verify`):
-  - Debug: `app/build/outputs/apk/debug/app-debug.apk` / `CarMonitor-v2.4.0-debug.apk` (`3,422,428` bytes, `gr.corolla.app.debug`, `versionCode = 14`, `versionName = "2.4.0-debug"`).
-  - Release (R8 minified + resource shrunk + signed): `app/build/outputs/apk/release/app-release.apk` / `CarMonitor-v2.4.0-release.apk` (`485,945` bytes, `gr.corolla.app`, `versionCode = 14`, `versionName = "2.4.0"`).
+  - Release (R8 minified + resource shrunk + signed `CN=CarMonitor, OU=Mobile, O=Xilolos, C=GR`): `app/build/outputs/apk/release/app-release.apk` / `CarMonitor-v1.0.0-release.apk` (`485,945` bytes, `gr.corolla.app`, `versionCode = 15`, `versionName = "1.0.0"`).
+  - Debug: `app/build/outputs/apk/debug/app-debug.apk` / `CarMonitor-v1.0.0-debug.apk` (`3,422,432` bytes, `gr.corolla.app.debug`, `versionCode = 15`, `versionName = "1.0.0-debug"`).
 
 ---
 
@@ -201,3 +201,4 @@ If building on Windows under a non-ASCII path (e.g. `D:\Έγγραφα\...`), ru
 | 2026-12-25 | v2.3.0 (`versionCode 12`): Fixed symmetric open/close transform math in `AppSheet.kt` (`rootLoc` offset, pre-draw layout wait for `CONTAINER_EXPAND`, identical closed `TransformState` for both `CONTAINER_EXPAND` and `BOTTOM_SHEET`), and added pure-Canvas cartoony `NavCarView.kt` above the bottom navigation bar with spring-damper physics, launch wheelie/nose-dip, squash & stretch, spinning wheels, exhaust/brake smoke puffs, headlights, flaring brake lights, bright white reverse lights when going left, and tap-to-honk bounce. | 41/41 |
 | 2026-12-25 | v2.3.1 (`versionCode 13`): `NavCarView.kt` reverse lights now gate strictly on `tripDirection < 0` (never flash on forward overshoot pullback) and chassis uses pure solid user-selected `palette.accent` (with subtle roof sheen instead of heavy white gradient wash), synced in `MainActivity.refreshAllUi()`. | 41/41 |
 | 2026-12-26 | v2.4.0 (`versionCode 14`): Full-screen 5-step guided Onboarding (`OnboardingLogic.kt`, `OnboardingController.kt`, `PrefsRepository.isOnboardingCompleted()`): introduces app value, configures vehicle with live tailored schedule preview, odometer & style with live preview drum, sequential Android 11–14+ permissions with clear Greek rationale & permanent-denial fallback, optional Bluetooth/Companion setup & summary, saved state restoration, deferred auto-update prompt while onboarding is open, re-launchable from Settings (`Οδηγός αρχικής ρύθμισης`), plus `OnboardingLogicTest.kt`. | 44/44 |
+| 2026-12-26 | **v1.0.0 Stable Release (`versionCode 15`)**: First official public stable Release (`gr.corolla.app`, R8-minified & signed with `CN=CarMonitor, OU=Mobile, O=Xilolos, C=GR`), published as Latest GitHub Release `v1.0.0` (`CarMonitor-v1.0.0-release.apk`), and hardened `.github/workflows/android-build.yml` so CI never overwrites signed releases when keystore secrets are absent. | 44/44 |

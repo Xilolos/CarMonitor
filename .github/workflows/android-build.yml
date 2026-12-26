@@ -40,7 +40,7 @@ jobs:
           echo "path=${{ runner.temp }}/carmonitor-release.jks" >> "$GITHUB_OUTPUT"
 
       - name: Build Release APK (on tag)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && steps.keystore.outputs.path != ''
         env:
           KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
           KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
@@ -64,7 +64,7 @@ jobs:
           path: dist/*-debug.apk
 
       - name: Publish GitHub Release (on tag)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && (contains(github.ref_name, '-debug') || steps.keystore.outputs.path != '')
         uses: softprops/action-gh-release@v2
         with:
           prerelease: ${{ contains(github.ref_name, '-debug') }}
