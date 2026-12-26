@@ -2,6 +2,8 @@ package gr.corolla.app
 
 import kotlin.math.roundToLong
 
+const val DEFAULT_VEHICLE_ID = "default"
+
 enum class MaintenanceStatus {
     OVERDUE,
     SOON,
@@ -44,7 +46,9 @@ data class TrackingSnapshot(
     val gpsActive: Boolean = false,
     val currentTripKm: Double = 0.0,
     val lastAccuracyM: Float? = null,
-    val statusMessage: String = "Σε αναμονή"
+    val statusMessage: String = "Σε αναμονή",
+    val recordingVehicleId: String? = null,
+    val recordingVehicleName: String? = null
 )
 
 data class ParkingSpot(
@@ -66,7 +70,8 @@ data class ActiveTripCheckpoint(
     val movingSeconds: Long = 0L,
     val lastLat: Double? = null,
     val lastLon: Double? = null,
-    val lastAccM: Float? = null
+    val lastAccM: Float? = null,
+    val vehicleId: String = DEFAULT_VEHICLE_ID
 )
 
 enum class TripSpeedZone {
@@ -314,7 +319,18 @@ data class BackupPreview(
     val documentsCount: Int,
     val serviceLogCount: Int,
     val tripsCount: Int,
-    val customChecksCount: Int = 0
+    val customChecksCount: Int = 0,
+    val vehiclesCount: Int = 1
+)
+
+data class GarageVehicleSummary(
+    val id: String,
+    val profile: VehicleProfile,
+    val odometerKm: Double,
+    val appearance: AppAppearance,
+    val overdueCount: Int,
+    val soonCount: Int,
+    val isActive: Boolean
 )
 
 data class CustomCheckItem(

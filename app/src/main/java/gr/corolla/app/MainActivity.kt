@@ -161,6 +161,11 @@ class MainActivity : Activity(), TrackingState.Listener {
     override fun onCreate(savedInstanceState: Bundle?) {
         prefs = PrefsRepository(this)
         prefs.ensureDefaultsSeeded()
+        val intentVehicleId = intent?.getStringExtra(EXTRA_VEHICLE_ID)
+        if (!intentVehicleId.isNullOrBlank() && intentVehicleId != prefs.getActiveVehicleId()) {
+            prefs.setActiveVehicleId(intentVehicleId)
+            intent?.removeExtra(EXTRA_VEHICLE_ID)
+        }
         val appearance = prefs.getAppAppearance()
         val themeRes = when (appearance.themeMode) {
             ThemeModePref.LIGHT -> R.style.AppTheme_Light
@@ -377,6 +382,18 @@ class MainActivity : Activity(), TrackingState.Listener {
     }
 
     private fun handleAutoStartIntent(intent: Intent?) {
+        val targetVehicleId = intent?.getStringExtra(EXTRA_VEHICLE_ID)
+        if (!targetVehicleId.isNullOrBlank()) {
+            intent.removeExtra(EXTRA_VEHICLE_ID)
+            if (targetVehicleId != prefs.getActiveVehicleId() && prefs.setActiveVehicleId(targetVehicleId)) {
+                CompanionHelper.syncObservation(this)
+                MaintenanceAlarmScheduler.syncSchedule(this)
+                recreate()
+                @Suppress("DEPRECATION")
+                overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+                return
+            }
+        }
         if (intent?.getBooleanExtra(EXTRA_AUTO_START_DRIVE, false) != true) return
         intent.removeExtra(EXTRA_AUTO_START_DRIVE)
         if (isSettingsOpen) closeSettings()
@@ -388,7 +405,11 @@ class MainActivity : Activity(), TrackingState.Listener {
             return
         }
         if (!TrackingState.current.gpsActive) {
-            val started = TrackingService.startSafely(this, TrackingService.ACTION_BT_DRIVE_START)
+            val started = TrackingService.startSafely(
+                this,
+                TrackingService.ACTION_BT_DRIVE_START,
+                vehicleId = prefs.getActiveVehicleId()
+            )
             Toast.makeText(
                 this,
                 if (started) "Ξεκίνησε η καταγραφή GPS." else "Αδυναμία έναρξης GPS.",
@@ -643,14 +664,7 @@ class MainActivity : Activity(), TrackingState.Listener {
             setPadding(UiTheme.dp(this@MainActivity, 2), UiTheme.dp(this@MainActivity, 6), UiTheme.dp(this@MainActivity, 8), UiTheme.dp(this@MainActivity, 6))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener { v ->
-                AppDialogs.showVehicleInfoDialog(
-                    activity = this@MainActivity,
-                    p = palette,
-                    prefs = prefs,
-                    anchor = v,
-                    onVehicleChanged = { refreshAllUi() },
-                    onOpenAppearance = { openAppearanceDialog(v) }
-                )
+                openGarageSwitcher(v)
             }
         }
         vehicleTrigger.addView(ImageView(this).apply {
@@ -1416,24 +1430,36 @@ class MainActivity : Activity(), TrackingState.Listener {
 
     private fun renderVehicleHeader() {
         val profile = prefs.getVehicleProfile()
-        headerTitleView.text = profile.resolvedDisplayName()
+        headerTitleView.text = "${profile.resolvedDisplayName()} ▾"
         headerSubtitleView.text = profile.subtitleLine()
     }
 
     private fun renderOdometer() {
         val app = prefs.getAppAppearance()
         val snap = TrackingState.current
+        val recordingThisCar = snap.gpsActive && (snap.recordingVehicleId == null || snap.recordingVehicleId == prefs.getActiveVehicleId())
         odometerStyleLink.text = "${app.odometerStyle.label} ▾"
         odometerView.setVisuals(app.odometerStyle, palette)
-        odometerView.setOdometer(prefs.getOdometerKm(), snap.currentTripKm, snap.gpsActive, animate = true)
+        odometerView.setOdometer(
+            prefs.getOdometerKm(),
+            if (recordingThisCar) snap.currentTripKm else 0.0,
+            recordingThisCar,
+            animate = true
+        )
         odometerHintView.visibility = if (prefs.isOdometerInitialized()) View.GONE else View.VISIBLE
     }
 
     private fun renderTrackingSnapshot(snapshot: TrackingSnapshot) {
-        val recording = snapshot.gpsActive
-        headerLiveBadge.visibility = if (recording) View.VISIBLE else View.GONE
+        val activeId = prefs.getActiveVehicleId()
+        val recordingThisCar = snapshot.gpsActive && (snapshot.recordingVehicleId == null || snapshot.recordingVehicleId == activeId)
+        val recordingOtherCar = snapshot.gpsActive && !recordingThisCar
+        headerLiveBadge.visibility = if (recordingThisCar) View.VISIBLE else View.GONE
 
-        val dotColor = if (recording) palette.okColor else palette.unknownColor
+        val dotColor = when {
+            recordingThisCar -> palette.okColor
+            recordingOtherCar -> palette.soonColor
+            else -> palette.unknownColor
+        }
         driveDot.background = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.OVAL
             setColor(dotColor)
@@ -1442,7 +1468,8 @@ class MainActivity : Activity(), TrackingState.Listener {
         val btName = prefs.getCarBtName()
         val carName = prefs.getVehicleProfile().resolvedDisplayName()
         driveStatusText.text = when {
-            recording -> "Καταγραφή GPS • +${MaintenanceEvaluator.formatTripDistance(snapshot.currentTripKm)}"
+            recordingThisCar -> "Καταγραφή GPS • +${MaintenanceEvaluator.formatTripDistance(snapshot.currentTripKm)}"
+            recordingOtherCar -> "Καταγραφή GPS στο ${snapshot.recordingVehicleName ?: "άλλο όχημα"}"
             !prefs.isTrackingEnabled() -> "Χειροκίνητη καταγραφή"
             prefs.getCarBtAddress() == null -> "Επιλέξτε Bluetooth στις Ρυθμίσεις"
             else -> "Έτοιμο • ${btName ?: carName}"
@@ -1461,7 +1488,12 @@ class MainActivity : Activity(), TrackingState.Listener {
         val needsPerms = prefs.isTrackingEnabled() && !PermissionHelper.isReadyForSilentAutoStart(this)
         homePermNoticeRow.visibility = if (needsPerms) View.VISIBLE else View.GONE
 
-        odometerView.setOdometer(prefs.getOdometerKm(), snapshot.currentTripKm, recording, animate = true)
+        odometerView.setOdometer(
+            prefs.getOdometerKm(),
+            if (recordingThisCar) snapshot.currentTripKm else 0.0,
+            recordingThisCar,
+            animate = true
+        )
     }
 
     private fun renderHomeOverviewAndAttention() {
@@ -1971,9 +2003,18 @@ class MainActivity : Activity(), TrackingState.Listener {
         val app = prefs.getAppAppearance()
 
         // 1. Vehicle
+        val vehicleCount = prefs.getAllVehicleIds().size
+        val garageSub = if (vehicleCount == 1) {
+            "1 όχημα • Πατήστε για προσθήκη"
+        } else {
+            "$vehicleCount οχήματα • Ενεργό: ${profile.resolvedDisplayName()}"
+        }
         populateGroupedRows(
             settingsVehicleGroup,
             listOf(
+                UiTheme.createListRowAnchored(this, palette, "Οχήματα / Εναλλαγή", garageSub) { v ->
+                    openGarageSwitcher(v)
+                },
                 UiTheme.createListRowAnchored(this, palette, "Στοιχεία οχήματος", "${profile.resolvedDisplayName()} • ${profile.effectiveFuelLabel()}") { v ->
                     AppDialogs.showEditVehicleProfileDialog(this, palette, prefs, anchor = v) { refreshAllUi() }
                 },
@@ -2289,6 +2330,58 @@ class MainActivity : Activity(), TrackingState.Listener {
     // Actions: Updates, Maps, Backup, Bluetooth, Companion, Permissions
     // -------------------------------------------------------------------------
 
+    private fun openGarageSwitcher(anchor: View? = null) {
+        AppDialogs.showGarageSwitcherSheet(
+            activity = this,
+            p = palette,
+            prefs = prefs,
+            anchor = anchor,
+            onSwitchVehicle = { targetId ->
+                if (targetId != prefs.getActiveVehicleId() && prefs.setActiveVehicleId(targetId)) {
+                    CompanionHelper.syncObservation(this)
+                    MaintenanceAlarmScheduler.syncSchedule(this)
+                    recreate()
+                    @Suppress("DEPRECATION")
+                    overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+                }
+            },
+            onAddVehicle = {
+                AppDialogs.showAddVehicleSheet(
+                    activity = this,
+                    p = palette,
+                    prefs = prefs,
+                    anchor = anchor,
+                    onVehicleCreated = {
+                        CompanionHelper.syncObservation(this)
+                        MaintenanceAlarmScheduler.syncSchedule(this)
+                        recreate()
+                        @Suppress("DEPRECATION")
+                        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+                    }
+                )
+            },
+            onOpenVehicleInfo = {
+                AppDialogs.showVehicleInfoDialog(
+                    activity = this,
+                    p = palette,
+                    prefs = prefs,
+                    anchor = anchor,
+                    onVehicleChanged = { refreshAllUi() },
+                    onOpenAppearance = { openAppearanceDialog(anchor) },
+                    onDeleteVehicle = {
+                        if (prefs.deleteVehicle(prefs.getActiveVehicleId())) {
+                            CompanionHelper.syncObservation(this)
+                            MaintenanceAlarmScheduler.syncSchedule(this)
+                            recreate()
+                            @Suppress("DEPRECATION")
+                            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+                        }
+                    }
+                )
+            }
+        )
+    }
+
     private fun openAppearanceDialog(anchor: View? = null) {
         AppDialogs.showAppearanceDialog(this, palette, prefs, anchor = anchor) { recreate() }
     }
@@ -2409,7 +2502,9 @@ class MainActivity : Activity(), TrackingState.Listener {
                     Toast.makeText(this, "Μη έγκυρο αρχείο αντιγράφου CarMonitor.", Toast.LENGTH_LONG).show()
                     return@runOnMain
                 }
-                val msg = "Οδόμετρο: ${MaintenanceEvaluator.formatKmWhole(preview.odometerKm)}\n" +
+                val vehiclesLine = if (preview.vehiclesCount > 1) "Οχήματα: ${preview.vehiclesCount}\n" else ""
+                val msg = vehiclesLine +
+                    "Οδόμετρο: ${MaintenanceEvaluator.formatKmWhole(preview.odometerKm)}\n" +
                     "Συντηρήσεις: ${preview.itemsCount} • Έλεγχοι: ${preview.customChecksCount}\n" +
                     "Έγγραφα: ${preview.documentsCount} • Σέρβις: ${preview.serviceLogCount}\n" +
                     "Διαδρομές: ${preview.tripsCount}\n\n" +
@@ -2622,7 +2717,7 @@ class MainActivity : Activity(), TrackingState.Listener {
             requestMissingRuntimePermissions()
             return
         }
-        if (!TrackingService.startSafely(this, TrackingService.ACTION_MANUAL_START)) {
+        if (!TrackingService.startSafely(this, TrackingService.ACTION_MANUAL_START, vehicleId = prefs.getActiveVehicleId())) {
             Toast.makeText(this, "Αδυναμία έναρξης GPS. Ελέγξτε τις άδειες.", Toast.LENGTH_LONG).show()
         }
     }
@@ -2695,6 +2790,7 @@ class MainActivity : Activity(), TrackingState.Listener {
 
     companion object {
         const val EXTRA_AUTO_START_DRIVE = "gr.corolla.app.EXTRA_AUTO_START_DRIVE"
+        const val EXTRA_VEHICLE_ID = "gr.corolla.app.EXTRA_VEHICLE_ID"
         private const val STATE_CURRENT_TAB = "state_current_tab"
         private const val STATE_SETTINGS_OPEN = "state_settings_open"
         private const val STATE_TRIPS_SUB_TAB = "state_trips_sub_tab"

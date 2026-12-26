@@ -56,11 +56,11 @@ Mode: **Operate** (automotive utility / daily vehicle companion). Restraint, cla
 ## 5. Information Architecture (IA)
 
 Top App Bar:
-- Left: Vehicle icon + Name/Subtitle (tap -> `Στοιχεία οχήματος`)
-- Right: Live `Καταγραφή` badge *(only when GPS is recording)* + **`48×48dp` Settings Gear (`ic_settings`)**
+- Left: Vehicle icon + Name/Subtitle `▾` (tap -> `Τα οχήματά μου` garage switcher sheet anchored to the trigger: instant switch, `+ Προσθήκη νέου αυτοκινήτου`, or `Στοιχεία & επεξεργασία τρέχοντος`)
+- Right: Live `Καταγραφή` badge *(only when GPS is recording for the active vehicle)* + **`48×48dp` Settings Gear (`ic_settings`)**
 
 Dedicated Full Screen — **`Ρυθμίσεις`** (`← Ρυθμίσεις`, honors system Back):
-1. `Όχημα` (Στοιχεία, Οδηγός νέου οχήματος, Όριο ειδοποίησης, Πρότυπο σέρβις)
+1. `Όχημα` (Οχήματα / Εναλλαγή, Στοιχεία, Οδηγός νέου οχήματος, Οδηγός αρχικής ρύθμισης, Όριο ειδοποίησης, Πρότυπο σέρβις)
 2. `Αυτόματη καταγραφή` (Συσκευή Bluetooth, Αυτόματη έναρξη switch, Companion, Άδειες συστήματος)
 3. `Εμφάνιση & οδόμετρο` (Στυλ οδομέτρου, Θέμα/χρώμα/επιφάνεια)
 4. `Δεδομένα & εφαρμογή` (Εξαγωγή/Επαναφορά JSON, Έλεγχος ενημερώσεων GitHub)
@@ -90,3 +90,6 @@ Bottom Navigation (4 clear destinations, zero buried 3-way sub-tabs):
   - Compact theme-colored (`palette.accent`) cartoony car riding the `1dp` hairline road right above the 4-tab bottom bar (hidden in `← Ρυθμίσεις`). Driven by an underdamped spring-damper physics loop (stops cleanly when settled), with launch wheelie/nose-dip, squash & stretch, spinning spokes, smoke puffs, headlights, brake lights, bright white reverse lights when going backward, and tap-to-honk bounce. Honors `ANIMATOR_DURATION_SCALE`.
 - **Guided Onboarding (`OnboardingController.kt`, v2.4.0)**:
   - Full-screen 5-step first-run flow (`Καλώς ήρθες` → `Το όχημά σου` → `Οδόμετρο` → `Άδειες` → `Έτοιμο`) using 5 horizontal progress pills, `Παράλειψη` escape hatch, flat grouped rationale cards, keyboard-free tactile controls, and sticky `Πίσω`/`Συνέχεια` footer. Re-launchable anytime from `Ρυθμίσεις → Όχημα → Οδηγός αρχικής ρύθμισης`.
+- **Multi-Vehicle Garage (`showGarageSwitcherSheet` / `showAddVehicleSheet`, v1.1.0)**:
+  - Each vehicle owns its own `VehicleProfile`, odometer, `OdometerStyle`, `AppAppearance` accent, maintenance schedule, custom checks, documents, service log, trips, parking spot, LPG/oil/tires/battery state, Bluetooth device, and auto-tracking flag.
+  - Garage switcher opens in-place from the top-left header (`CONTAINER_EXPAND`) with each vehicle's own accent dot, odometer style, km, and overdue/soon status summary. New-vehicle sheet defaults to a different odometer style and accent preset than the active vehicle so switching feels unmistakably distinct.

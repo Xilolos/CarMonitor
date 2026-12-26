@@ -302,4 +302,114 @@ class JsonCodecTest {
         assertNotNull(legacy)
         assertTrue(legacy!!.customChecks.isEmpty())
     }
+
+    @Test
+    fun stringListEncodeDecodeSkipsBlankAndDuplicates() {
+        val encoded = JsonCodec.encodeStringList(listOf("default", "veh_a", " ", "veh_a", "veh_b"))
+        val decoded = JsonCodec.decodeStringList(encoded)
+        assertEquals(listOf("default", "veh_a", "veh_b"), decoded)
+        assertTrue(JsonCodec.decodeStringList(null).isEmpty())
+        assertTrue(JsonCodec.decodeStringList("not-json").isEmpty())
+    }
+
+    @Test
+    fun multiVehicleBackupRoundTripPreservesIndependentVehicles() {
+        val v1 = VehicleBackupEntry(
+            vehicleId = DEFAULT_VEHICLE_ID,
+            odometerKm = 148000.0,
+            odometerInitialized = true,
+            globalLeadKm = 1000,
+            carBtAddress = "AA:BB:CC:11:22:33",
+            carBtName = "Corolla BT",
+            trackingEnabled = true,
+            items = listOf(MaintenanceItem("engine_oil", "Λάδια Corolla", 15000, 12, 140000.0, 20000L, null)),
+            documents = listOf(CarDocument("kteo", "ΚΤΕΟ", 20500L, 24, 30)),
+            serviceLog = emptyList(),
+            trips = emptyList(),
+            oilCheckState = OilCheckState(intervalKm = 1500, lastCheckKm = 147000.0),
+            tireBatteryState = TireBatteryState(),
+            parkingSpot = ParkingSpot(37.98, 23.72, 1000L, 5f),
+            lpgTankState = LpgTankState(enabled = true, rangeKm = 400),
+            vehicleProfile = VehicleProfile(displayName = "Corolla", make = "Toyota", model = "Corolla", fuelType = FuelType.PETROL_LPG),
+            appearance = AppAppearance(accentPreset = AccentPreset.TOYOTA_RED, odometerStyle = OdometerStyle.MECHANICAL),
+            customChecks = listOf(CustomCheckItem("c1", "Πίεση ελαστικών", null, 30))
+        )
+        val v2 = VehicleBackupEntry(
+            vehicleId = "veh_2",
+            odometerKm = 32500.5,
+            odometerInitialized = true,
+            globalLeadKm = 2000,
+            carBtAddress = "DD:EE:FF:44:55:66",
+            carBtName = "Yaris BT",
+            trackingEnabled = false,
+            items = listOf(MaintenanceItem("hybrid_battery_filter", "Φίλτρο Hybrid", 15000, 12, 30000.0, 20100L, null)),
+            documents = listOf(CarDocument("insurance", "Ασφάλεια", 20400L, 6, 15)),
+            serviceLog = listOf(ServiceLogEntry("s1", 20100L, 30000.0, "Service Yaris", 180.0)),
+            trips = emptyList(),
+            oilCheckState = OilCheckState(intervalKm = 3000),
+            tireBatteryState = TireBatteryState(),
+            parkingSpot = null,
+            lpgTankState = LpgTankState(enabled = false),
+            vehicleProfile = VehicleProfile(displayName = "Yaris", make = "Toyota", model = "Yaris", fuelType = FuelType.HYBRID),
+            appearance = AppAppearance(accentPreset = AccentPreset.HYBRID_BLUE, odometerStyle = OdometerStyle.OPTITRON),
+            customChecks = emptyList()
+        )
+        val payload = BackupPayload(
+            odometerKm = v2.odometerKm,
+            odometerInitialized = true,
+            globalLeadKm = 2000,
+            carBtAddress = v2.carBtAddress,
+            carBtName = v2.carBtName,
+            trackingEnabled = false,
+            permissionsHidden = false,
+            items = v2.items,
+            documents = v2.documents,
+            serviceLog = v2.serviceLog,
+            trips = emptyList(),
+            oilCheckState = v2.oilCheckState,
+            tireBatteryState = v2.tireBatteryState,
+            parkingSpot = null,
+            vehicleProfile = v2.vehicleProfile,
+            appearance = v2.appearance,
+            activeVehicleId = "veh_2",
+            vehicles = listOf(v1, v2)
+        )
+
+        val encoded = JsonCodec.encodeBackup(payload)
+        assertTrue(encoded.contains("\"schemaVersion\": 2"))
+        val decoded = JsonCodec.decodeBackup(encoded)
+        assertNotNull(decoded)
+        decoded!!
+        assertEquals("veh_2", decoded.activeVehicleId)
+        assertEquals(2, decoded.vehicles.size)
+        assertEquals(DEFAULT_VEHICLE_ID, decoded.vehicles[0].vehicleId)
+        assertEquals("Corolla", decoded.vehicles[0].vehicleProfile.resolvedDisplayName())
+        assertEquals(OdometerStyle.MECHANICAL, decoded.vehicles[0].appearance.odometerStyle)
+        assertEquals(AccentPreset.TOYOTA_RED, decoded.vehicles[0].appearance.accentPreset)
+        assertEquals(1, decoded.vehicles[0].customChecks.size)
+        assertEquals("veh_2", decoded.vehicles[1].vehicleId)
+        assertEquals("Yaris", decoded.vehicles[1].vehicleProfile.resolvedDisplayName())
+        assertEquals(OdometerStyle.OPTITRON, decoded.vehicles[1].appearance.odometerStyle)
+        assertEquals(AccentPreset.HYBRID_BLUE, decoded.vehicles[1].appearance.accentPreset)
+        assertEquals("DD:EE:FF:44:55:66", decoded.vehicles[1].carBtAddress)
+    }
+
+    @Test
+    fun activeTripCheckpointVehicleIdRoundTripAndLegacyDefault() {
+        val cp = ActiveTripCheckpoint(
+            startTimeMs = 1000L,
+            lastUpdateMs = 9000L,
+            distanceKm = 4.2,
+            source = "bluetooth",
+            vehicleId = "veh_second"
+        )
+        val decoded = JsonCodec.decodeActiveTripCheckpoint(JsonCodec.encodeActiveTripCheckpoint(cp))
+        assertNotNull(decoded)
+        assertEquals("veh_second", decoded!!.vehicleId)
+
+        val legacy = """{"startTimeMs":1000,"lastUpdateMs":5000,"distanceKm":2.1,"source":"manual"}"""
+        val decodedLegacy = JsonCodec.decodeActiveTripCheckpoint(legacy)
+        assertNotNull(decodedLegacy)
+        assertEquals(DEFAULT_VEHICLE_ID, decodedLegacy!!.vehicleId)
+    }
 }

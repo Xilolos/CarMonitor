@@ -37,23 +37,25 @@ object CarConnectionHandler {
     fun onCarConnected(context: Context, deviceAddress: String?) {
         val prefs = PrefsRepository(context)
         prefs.ensureDefaultsSeeded()
-        if (!prefs.isTrackingEnabled()) return
+        val matchedId = prefs.findVehicleIdByBluetoothAddress(deviceAddress) ?: return
 
-        val targetAddress = prefs.getCarBtAddress() ?: return
-        if (deviceAddress.isNullOrBlank() || !deviceAddress.equals(targetAddress, ignoreCase = true)) {
-            return
+        val prevActive = prefs.getActiveVehicleId()
+        val switched = prevActive != matchedId
+        if (switched) {
+            prefs.setActiveVehicleId(matchedId)
         }
 
-        if (TrackingState.current.gpsActive) {
+        if (TrackingState.current.gpsActive && TrackingState.current.recordingVehicleId == matchedId) {
             prefs.setLastAutoStartIssue(null)
             val appCtx = context.applicationContext
             AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(appCtx) }
+            if (switched) TrackingState.notifyDataChanged()
             return
         }
 
         // Claim the background FGS start window immediately before secondary work.
         if (PermissionHelper.hasFineLocation(context)) {
-            val started = TrackingService.startSafely(context, TrackingService.ACTION_BT_DRIVE_START)
+            val started = TrackingService.startSafely(context, TrackingService.ACTION_BT_DRIVE_START, vehicleId = matchedId)
             if (started) {
                 prefs.setLastAutoStartIssue(null)
             } else {
@@ -63,6 +65,7 @@ object CarConnectionHandler {
             prefs.setLastAutoStartIssue(diagnoseAutoStartBlockReason(context))
         }
 
+        if (switched) TrackingState.notifyDataChanged()
         val appCtx = context.applicationContext
         AppExecutors.io.execute { MaintenanceChecker.checkAndNotify(appCtx) }
     }
@@ -70,8 +73,12 @@ object CarConnectionHandler {
     fun startIfCarAlreadyConnected(context: Context) {
         val prefs = PrefsRepository(context)
         prefs.ensureDefaultsSeeded()
-        if (!prefs.isTrackingEnabled()) return
-        val targetAddress = prefs.getCarBtAddress()?.uppercase(Locale.ROOT) ?: return
+        val targets = prefs.getAllVehicleIds().mapNotNull { vId ->
+            val vPrefs = prefs.forVehicle(vId)
+            val addr = vPrefs.getCarBtAddress()?.uppercase(Locale.ROOT)
+            if (vPrefs.isTrackingEnabled() && !addr.isNullOrBlank()) vId to addr else null
+        }
+        if (targets.isEmpty()) return
         if (TrackingState.current.gpsActive) return
         if (!PermissionHelper.hasFineLocation(context) || !PermissionHelper.hasBluetoothConnect(context)) return
 
@@ -91,23 +98,25 @@ object CarConnectionHandler {
         }
 
         val syncConnected = BluetoothHelper.getConnectedAddressesSync(btManager, bonded)
-        if (targetAddress in syncConnected) {
-            onCarConnected(context, targetAddress)
+        targets.firstOrNull { (_, addr) -> addr in syncConnected }?.let { (_, addr) ->
+            onCarConnected(context, addr)
             return
         }
 
         val appCtx = context.applicationContext
         BluetoothHelper.queryActiveAudioProfilesAsync(appCtx, adapter) { extraConnected ->
-            if (targetAddress in extraConnected) {
-                onCarConnected(appCtx, targetAddress)
+            targets.firstOrNull { (_, addr) -> addr in extraConnected }?.let { (_, addr) ->
+                onCarConnected(appCtx, addr)
             }
         }
     }
 
     fun onCarDisconnected(context: Context, deviceAddress: String?) {
+        if (deviceAddress.isNullOrBlank()) return
         val prefs = PrefsRepository(context)
-        val targetAddress = prefs.getCarBtAddress() ?: return
-        if (deviceAddress.isNullOrBlank() || !deviceAddress.equals(targetAddress, ignoreCase = true)) {
+        val recId = TrackingState.current.recordingVehicleId ?: prefs.getActiveVehicleId()
+        val targetAddress = prefs.forVehicle(recId).getCarBtAddress() ?: return
+        if (!deviceAddress.equals(targetAddress, ignoreCase = true)) {
             return
         }
 

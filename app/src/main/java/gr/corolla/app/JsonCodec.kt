@@ -3,6 +3,27 @@ package gr.corolla.app
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class VehicleBackupEntry(
+    val vehicleId: String,
+    val odometerKm: Double,
+    val odometerInitialized: Boolean,
+    val globalLeadKm: Int,
+    val carBtAddress: String?,
+    val carBtName: String?,
+    val trackingEnabled: Boolean,
+    val items: List<MaintenanceItem>,
+    val documents: List<CarDocument>,
+    val serviceLog: List<ServiceLogEntry>,
+    val trips: List<TripRecord>,
+    val oilCheckState: OilCheckState,
+    val tireBatteryState: TireBatteryState,
+    val parkingSpot: ParkingSpot?,
+    val lpgTankState: LpgTankState = LpgTankState(),
+    val vehicleProfile: VehicleProfile = VehicleProfile(),
+    val appearance: AppAppearance = AppAppearance(),
+    val customChecks: List<CustomCheckItem> = emptyList()
+)
+
 data class BackupPayload(
     val odometerKm: Double,
     val odometerInitialized: Boolean,
@@ -21,10 +42,37 @@ data class BackupPayload(
     val lpgTankState: LpgTankState = LpgTankState(),
     val vehicleProfile: VehicleProfile = VehicleProfile(),
     val appearance: AppAppearance = AppAppearance(),
-    val customChecks: List<CustomCheckItem> = emptyList()
+    val customChecks: List<CustomCheckItem> = emptyList(),
+    val activeVehicleId: String = DEFAULT_VEHICLE_ID,
+    val vehicles: List<VehicleBackupEntry> = emptyList()
 )
 
 object JsonCodec {
+
+    fun encodeStringList(list: List<String>): String {
+        val arr = JSONArray()
+        for (item in list) {
+            if (item.isNotBlank()) arr.put(item)
+        }
+        return arr.toString()
+    }
+
+    fun decodeStringList(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val result = ArrayList<String>(arr.length())
+            for (i in 0 until arr.length()) {
+                val value = arr.optString(i, "").trim()
+                if (value.isNotEmpty() && value !in result) {
+                    result.add(value)
+                }
+            }
+            result
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
 
     fun encodeItems(items: List<MaintenanceItem>): String = itemsToArray(items).toString()
 
@@ -118,9 +166,10 @@ object JsonCodec {
 
     fun encodeBackup(payload: BackupPayload): String {
         val root = JSONObject()
-        root.put("schemaVersion", 1)
+        root.put("schemaVersion", 2)
         root.put("appId", "gr.corolla.app")
         root.put("exportedAtMs", System.currentTimeMillis())
+        root.put("activeVehicleId", payload.activeVehicleId)
         root.put("odometerKm", payload.odometerKm)
         root.put("odometerInitialized", payload.odometerInitialized)
         root.put("globalLeadKm", payload.globalLeadKm)
@@ -139,6 +188,9 @@ object JsonCodec {
         root.put("vehicleProfile", vehicleProfileToObject(payload.vehicleProfile))
         root.put("appearance", appearanceToObject(payload.appearance))
         root.put("customChecks", customChecksToArray(payload.customChecks))
+        if (payload.vehicles.isNotEmpty()) {
+            root.put("vehicles", vehiclesToArray(payload.vehicles))
+        }
         return root.toString(2)
     }
 
@@ -206,6 +258,13 @@ object JsonCodec {
                 },
                 customChecks = if (root.has("customChecks") && !root.isNull("customChecks")) {
                     arrayToCustomChecks(root.getJSONArray("customChecks"))
+                } else {
+                    emptyList()
+                },
+                activeVehicleId = optNullableString(root, "activeVehicleId")?.takeIf { it.isNotBlank() }
+                    ?: DEFAULT_VEHICLE_ID,
+                vehicles = if (root.has("vehicles") && !root.isNull("vehicles")) {
+                    arrayToVehicles(root.getJSONArray("vehicles"))
                 } else {
                     emptyList()
                 }
@@ -408,6 +467,71 @@ object JsonCodec {
         )
     }
 
+    private fun vehiclesToArray(vehicles: List<VehicleBackupEntry>): JSONArray {
+        val arr = JSONArray()
+        for (v in vehicles) {
+            val obj = JSONObject()
+            obj.put("vehicleId", v.vehicleId)
+            obj.put("odometerKm", v.odometerKm)
+            obj.put("odometerInitialized", v.odometerInitialized)
+            obj.put("globalLeadKm", v.globalLeadKm)
+            v.carBtAddress?.let { obj.put("carBtAddress", it) }
+            v.carBtName?.let { obj.put("carBtName", it) }
+            obj.put("trackingEnabled", v.trackingEnabled)
+            obj.put("items", itemsToArray(v.items))
+            obj.put("documents", docsToArray(v.documents))
+            obj.put("serviceLog", serviceLogToArray(v.serviceLog))
+            obj.put("trips", tripsToArray(v.trips))
+            obj.put("oilCheckState", oilStateToObject(v.oilCheckState))
+            obj.put("tireBatteryState", tireBatteryToObject(v.tireBatteryState))
+            obj.put("lpgTankState", lpgTankToObject(v.lpgTankState))
+            v.parkingSpot?.let { obj.put("parkingSpot", parkingToObject(it)) }
+            obj.put("vehicleProfile", vehicleProfileToObject(v.vehicleProfile))
+            obj.put("appearance", appearanceToObject(v.appearance))
+            obj.put("customChecks", customChecksToArray(v.customChecks))
+            arr.put(obj)
+        }
+        return arr
+    }
+
+    private fun arrayToVehicles(arr: JSONArray): List<VehicleBackupEntry> {
+        val result = ArrayList<VehicleBackupEntry>(arr.length())
+        for (i in 0 until arr.length()) {
+            try {
+                val obj = arr.getJSONObject(i)
+                val vId = obj.getString("vehicleId").trim()
+                if (vId.isEmpty()) continue
+                val odo = obj.getDouble("odometerKm")
+                if (!odo.isFinite() || odo < 0.0) continue
+                result.add(
+                    VehicleBackupEntry(
+                        vehicleId = vId,
+                        odometerKm = odo,
+                        odometerInitialized = obj.optBoolean("odometerInitialized", true),
+                        globalLeadKm = obj.optInt("globalLeadKm", PrefsRepository.DEFAULT_GLOBAL_LEAD_KM).coerceAtLeast(1),
+                        carBtAddress = optNullableString(obj, "carBtAddress"),
+                        carBtName = optNullableString(obj, "carBtName"),
+                        trackingEnabled = obj.optBoolean("trackingEnabled", false),
+                        items = if (obj.has("items") && !obj.isNull("items")) arrayToItems(obj.getJSONArray("items")) else emptyList(),
+                        documents = if (obj.has("documents") && !obj.isNull("documents")) arrayToDocs(obj.getJSONArray("documents")) else emptyList(),
+                        serviceLog = if (obj.has("serviceLog") && !obj.isNull("serviceLog")) arrayToServiceLog(obj.getJSONArray("serviceLog")) else emptyList(),
+                        trips = if (obj.has("trips") && !obj.isNull("trips")) arrayToTrips(obj.getJSONArray("trips")) else emptyList(),
+                        oilCheckState = if (obj.has("oilCheckState") && !obj.isNull("oilCheckState")) objectToOilState(obj.getJSONObject("oilCheckState")) else OilCheckState(),
+                        tireBatteryState = if (obj.has("tireBatteryState") && !obj.isNull("tireBatteryState")) objectToTireBattery(obj.getJSONObject("tireBatteryState")) else TireBatteryState(),
+                        parkingSpot = if (obj.has("parkingSpot") && !obj.isNull("parkingSpot")) objectToParking(obj.getJSONObject("parkingSpot")) else null,
+                        lpgTankState = if (obj.has("lpgTankState") && !obj.isNull("lpgTankState")) objectToLpgTank(obj.getJSONObject("lpgTankState")) else LpgTankState(),
+                        vehicleProfile = if (obj.has("vehicleProfile") && !obj.isNull("vehicleProfile")) objectToVehicleProfile(obj.getJSONObject("vehicleProfile")) else VehicleProfile(),
+                        appearance = if (obj.has("appearance") && !obj.isNull("appearance")) objectToAppearance(obj.getJSONObject("appearance")) else AppAppearance(),
+                        customChecks = if (obj.has("customChecks") && !obj.isNull("customChecks")) arrayToCustomChecks(obj.getJSONArray("customChecks")) else emptyList()
+                    )
+                )
+            } catch (_: Exception) {
+                // Skip malformed vehicle entry instead of dropping the whole garage.
+            }
+        }
+        return result
+    }
+
     fun encodeActiveTripCheckpoint(cp: ActiveTripCheckpoint): String {
         return JSONObject().apply {
             put("startTimeMs", cp.startTimeMs)
@@ -419,6 +543,7 @@ object JsonCodec {
             put("speedMidKm", cp.speedMidKm)
             put("speedHighKm", cp.speedHighKm)
             put("movingSeconds", cp.movingSeconds)
+            put("vehicleId", cp.vehicleId)
             cp.lastLat?.let { put("lastLat", it) }
             cp.lastLon?.let { put("lastLon", it) }
             cp.lastAccM?.let { put("lastAccM", it.toDouble()) }
@@ -446,7 +571,8 @@ object JsonCodec {
                 movingSeconds = obj.optLong("movingSeconds", 0L).coerceAtLeast(0L),
                 lastLat = if (lat != null && lon != null) lat else null,
                 lastLon = if (lat != null && lon != null) lon else null,
-                lastAccM = if (lat != null && lon != null) acc else null
+                lastAccM = if (lat != null && lon != null) acc else null,
+                vehicleId = optNullableString(obj, "vehicleId")?.takeIf { it.isNotBlank() } ?: DEFAULT_VEHICLE_ID
             )
         } catch (_: Exception) {
             null

@@ -17,11 +17,15 @@ object NotificationHelper {
     private const val CAR_ALERT_ID_BASE = 200_000
     private const val ID_BUCKET_SIZE = 100_000
 
-    fun maintenanceNotifId(itemId: String): Int =
-        MAINTENANCE_ID_BASE + ((itemId.hashCode() and 0x7FFFFFFF) % ID_BUCKET_SIZE)
+    fun maintenanceNotifId(itemId: String, vehicleId: String? = null): Int {
+        val scopedKey = if (vehicleId != null && vehicleId != DEFAULT_VEHICLE_ID) "${vehicleId}_$itemId" else itemId
+        return MAINTENANCE_ID_BASE + ((scopedKey.hashCode() and 0x7FFFFFFF) % ID_BUCKET_SIZE)
+    }
 
-    fun carAlertNotifId(key: String): Int =
-        CAR_ALERT_ID_BASE + ((key.hashCode() and 0x7FFFFFFF) % ID_BUCKET_SIZE)
+    fun carAlertNotifId(key: String, vehicleId: String? = null): Int {
+        val scopedKey = if (vehicleId != null && vehicleId != DEFAULT_VEHICLE_ID) "${vehicleId}_$key" else key
+        return CAR_ALERT_ID_BASE + ((scopedKey.hashCode() and 0x7FFFFFFF) % ID_BUCKET_SIZE)
+    }
 
     fun ensureChannels(context: Context) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
@@ -73,19 +77,23 @@ object NotificationHelper {
     fun notifyMaintenance(
         context: Context,
         eval: ItemEvaluation,
-        isOverdue: Boolean
+        isOverdue: Boolean,
+        vehicleId: String? = null,
+        vehiclePrefix: String? = null
     ): Boolean {
+        val prefix = if (!vehiclePrefix.isNullOrBlank()) "[$vehiclePrefix] " else ""
         val title = if (isOverdue) {
-            "Εκπρόθεσμη συντήρηση: ${eval.item.name}"
+            "${prefix}Εκπρόθεσμη συντήρηση: ${eval.item.name}"
         } else {
-            "Σύντομα συντήρηση: ${eval.item.name}"
+            "${prefix}Σύντομα συντήρηση: ${eval.item.name}"
         }
         val body = MaintenanceEvaluator.formatRemainingDetails(eval)
         return postMaintenanceAlert(
             context = context,
-            notifId = maintenanceNotifId(eval.item.id),
+            notifId = maintenanceNotifId(eval.item.id, vehicleId),
             title = title,
-            body = body
+            body = body,
+            vehicleId = vehicleId
         )
     }
 
@@ -93,16 +101,26 @@ object NotificationHelper {
         context: Context,
         key: String,
         title: String,
-        body: String
+        body: String,
+        vehicleId: String? = null,
+        vehiclePrefix: String? = null
     ): Boolean {
-        return postMaintenanceAlert(context, carAlertNotifId(key), title, body)
+        val prefix = if (!vehiclePrefix.isNullOrBlank()) "[$vehiclePrefix] " else ""
+        return postMaintenanceAlert(
+            context = context,
+            notifId = carAlertNotifId(key, vehicleId),
+            title = "$prefix$title",
+            body = body,
+            vehicleId = vehicleId
+        )
     }
 
     private fun postMaintenanceAlert(
         context: Context,
         notifId: Int,
         title: String,
-        body: String
+        body: String,
+        vehicleId: String? = null
     ): Boolean {
         if (!PermissionHelper.hasNotificationPermission(context)) return false
         ensureChannels(context)
@@ -115,7 +133,7 @@ object NotificationHelper {
             .setStyle(Notification.BigTextStyle().bigText(body))
             .setAutoCancel(true)
             .setCategory(Notification.CATEGORY_REMINDER)
-            .setContentIntent(mainActivityPendingIntent(context, notifId, autoStartDrive = false))
+            .setContentIntent(mainActivityPendingIntent(context, notifId, autoStartDrive = false, vehicleId = vehicleId))
             .build()
 
         return try {
@@ -129,12 +147,16 @@ object NotificationHelper {
     private fun mainActivityPendingIntent(
         context: Context,
         requestCode: Int,
-        autoStartDrive: Boolean
+        autoStartDrive: Boolean,
+        vehicleId: String? = null
     ): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             if (autoStartDrive) {
                 putExtra(MainActivity.EXTRA_AUTO_START_DRIVE, true)
+            }
+            if (!vehicleId.isNullOrBlank()) {
+                putExtra(MainActivity.EXTRA_VEHICLE_ID, vehicleId)
             }
         }
         return PendingIntent.getActivity(

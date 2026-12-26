@@ -68,11 +68,34 @@ object CompanionHelper {
     fun syncObservation(context: Context) {
         if (!isSupported(context)) return
         val prefs = PrefsRepository(context)
-        val addr = prefs.getCarBtAddress()
-        if (prefs.isTrackingEnabled() && !addr.isNullOrBlank() && isDeviceAssociated(context, addr)) {
-            startObserving(context, addr)
-        } else {
-            stopObservingAll(context)
+        val desiredAddrs = HashSet<String>()
+        for (vId in prefs.getAllVehicleIds()) {
+            val vPrefs = prefs.forVehicle(vId)
+            val addr = vPrefs.getCarBtAddress()?.uppercase(Locale.ROOT)
+            if (vPrefs.isTrackingEnabled() && !addr.isNullOrBlank() && isDeviceAssociated(context, addr)) {
+                desiredAddrs.add(addr)
+            }
+        }
+        val cdm = context.getSystemService(Context.COMPANION_DEVICE_SERVICE) as? CompanionDeviceManager ?: return
+        val associatedAddresses: List<String> = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                cdm.myAssociations.mapNotNull { it.deviceMacAddress?.toString()?.uppercase(Locale.ROOT) }
+            } else {
+                @Suppress("DEPRECATION")
+                cdm.associations.map { it.uppercase(Locale.ROOT) }
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        for (addr in associatedAddresses) {
+            if (addr in desiredAddrs) {
+                startObserving(context, addr)
+            } else {
+                try {
+                    cdm.stopObservingDevicePresence(addr)
+                } catch (_: Throwable) {
+                }
+            }
         }
     }
 }

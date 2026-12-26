@@ -40,6 +40,7 @@ class TrackingService : Service() {
 
     private var isForegroundPromoted = false
     private var btReceiverRegistered = false
+    private var recordingVehicleId: String = DEFAULT_VEHICLE_ID
     private var btConnected = false
     private var manualDriving = false
     private var gpsActive = false
@@ -61,6 +62,8 @@ class TrackingService : Service() {
     private var lastCheckpointMs = 0L
     private var lastCheckpointTripKm = 0.0
 
+    private fun activeRecPrefs(): PrefsRepository = prefs.forVehicle(recordingVehicleId)
+
     private val btReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent?) {
             val action = intent?.action ?: return
@@ -68,7 +71,7 @@ class TrackingService : Service() {
                 BluetoothDevice.ACTION_ACL_CONNECTED -> {
                     val device = extractBluetoothDevice(intent) ?: return
                     val addr = safeDeviceAddress(device) ?: return
-                    val targetAddress = prefs.getCarBtAddress() ?: return
+                    val targetAddress = activeRecPrefs().getCarBtAddress() ?: return
                     if (!addr.equals(targetAddress, ignoreCase = true)) return
 
                     btConnected = true
@@ -81,7 +84,7 @@ class TrackingService : Service() {
                     if (state != BluetoothProfile.STATE_CONNECTED) return
                     val device = extractBluetoothDevice(intent) ?: return
                     val addr = safeDeviceAddress(device) ?: return
-                    val targetAddress = prefs.getCarBtAddress() ?: return
+                    val targetAddress = activeRecPrefs().getCarBtAddress() ?: return
                     if (!addr.equals(targetAddress, ignoreCase = true)) return
 
                     btConnected = true
@@ -91,7 +94,7 @@ class TrackingService : Service() {
                 BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
                     val device = extractBluetoothDevice(intent) ?: return
                     val addr = safeDeviceAddress(device) ?: return
-                    val targetAddress = prefs.getCarBtAddress() ?: return
+                    val targetAddress = activeRecPrefs().getCarBtAddress() ?: return
                     if (!addr.equals(targetAddress, ignoreCase = true)) return
 
                     handleBluetoothDisconnected()
@@ -171,9 +174,11 @@ class TrackingService : Service() {
                     tripMovingSeconds += estimatedMoveSec.coerceIn(1L, dtSec.roundToLong())
                 }
 
-                val updatedOdo = prefs.addOdometerDelta(deltaKm)
+                val updatedOdo = activeRecPrefs().addOdometerDelta(deltaKm)
                 currentTripKm += deltaKm
-                TrackingState.notifyOdometerChanged(updatedOdo)
+                if (prefs.getActiveVehicleId() == recordingVehicleId) {
+                    TrackingState.notifyOdometerChanged(updatedOdo)
+                }
 
                 val nowMs = System.currentTimeMillis()
                 if (nowMs - lastMaintenanceCheckMs >= MAINTENANCE_CHECK_INTERVAL_MS ||
@@ -250,6 +255,13 @@ class TrackingService : Service() {
             )
             stopSelf()
             return START_NOT_STICKY
+        }
+
+        val requestedVehicleId = intent?.getStringExtra(EXTRA_VEHICLE_ID)?.takeIf { it.isNotBlank() }
+        if (!gpsActive && requestedVehicleId != null) {
+            recordingVehicleId = requestedVehicleId
+        } else if (!gpsActive) {
+            recordingVehicleId = prefs.getActiveVehicleId()
         }
 
         if (!promoteToForeground()) {
@@ -334,7 +346,7 @@ class TrackingService : Service() {
         val notification = NotificationHelper.buildServiceNotification(
             this,
             snapshot,
-            prefs.getOdometerKm()
+            activeRecPrefs().getOdometerKm()
         )
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -459,8 +471,9 @@ class TrackingService : Service() {
             var dataChanged = false
             val lat = lastGoodLat
             val lon = lastGoodLon
+            val recPrefs = activeRecPrefs()
             if (lat != null && lon != null) {
-                prefs.setParkingSpot(
+                recPrefs.setParkingSpot(
                     ParkingSpot(
                         latitude = lat,
                         longitude = lon,
@@ -471,7 +484,7 @@ class TrackingService : Service() {
                 dataChanged = true
             }
             if (currentTripKm >= 0.1 && driveStartTimeMs > 0L) {
-                prefs.addTrip(
+                recPrefs.addTrip(
                     TripRecord(
                         id = UUID.randomUUID().toString(),
                         startTimeMs = driveStartTimeMs,
@@ -527,7 +540,8 @@ class TrackingService : Service() {
             movingSeconds = tripMovingSeconds,
             lastLat = lastGoodLat,
             lastLon = lastGoodLon,
-            lastAccM = lastGoodAccM
+            lastAccM = lastGoodAccM,
+            vehicleId = recordingVehicleId
         )
         val appCtx = applicationContext
         AppExecutors.io.execute {
@@ -536,21 +550,23 @@ class TrackingService : Service() {
     }
 
     private fun idleMessage(): String {
-        val btName = prefs.getCarBtName()
-        val carName = prefs.getVehicleProfile().resolvedDisplayName()
+        val recPrefs = activeRecPrefs()
+        val btName = recPrefs.getCarBtName()
+        val carName = recPrefs.getVehicleProfile().resolvedDisplayName()
         return when {
-            !prefs.isTrackingEnabled() -> "Ανενεργό (0% μπαταρία)"
-            prefs.getCarBtAddress() == null -> "Σε αναμονή — επιλέξτε συσκευή Bluetooth"
+            !recPrefs.isTrackingEnabled() -> "Ανενεργό (0% μπαταρία)"
+            recPrefs.getCarBtAddress() == null -> "Σε αναμονή — επιλέξτε συσκευή Bluetooth"
             else -> "Κοιμάται (0% μπαταρία) • Ξυπνάει με ${btName ?: carName}"
         }
     }
 
     private fun buildSnapshot(): TrackingSnapshot {
-        val btName = prefs.getCarBtName()
-        val carName = prefs.getVehicleProfile().resolvedDisplayName()
+        val recPrefs = activeRecPrefs()
+        val btName = recPrefs.getCarBtName()
+        val carName = recPrefs.getVehicleProfile().resolvedDisplayName()
         val msg = customStatusOverride ?: when {
-            gpsActive && btConnected -> "Συνδεδεμένο με ${btName ?: carName} • Καταγραφή GPS"
-            gpsActive && manualDriving -> "Χειροκίνητη καταγραφή GPS ενεργή"
+            gpsActive && btConnected -> "[$carName] Συνδεδεμένο με ${btName ?: carName} • Καταγραφή GPS"
+            gpsActive && manualDriving -> "[$carName] Χειροκίνητη καταγραφή GPS ενεργή"
             else -> idleMessage()
         }
         return TrackingSnapshot(
@@ -560,7 +576,9 @@ class TrackingService : Service() {
             gpsActive = gpsActive,
             currentTripKm = currentTripKm,
             lastAccuracyM = lastAccuracyM,
-            statusMessage = msg
+            statusMessage = msg,
+            recordingVehicleId = recordingVehicleId,
+            recordingVehicleName = carName
         )
     }
 
@@ -572,7 +590,7 @@ class TrackingService : Service() {
             try {
                 nm?.notify(
                     NotificationHelper.NOTIF_ID_SERVICE,
-                    NotificationHelper.buildServiceNotification(this, snapshot, prefs.getOdometerKm())
+                    NotificationHelper.buildServiceNotification(this, snapshot, activeRecPrefs().getOdometerKm())
                 )
             } catch (_: SecurityException) {
             }
@@ -601,6 +619,7 @@ class TrackingService : Service() {
         const val ACTION_MANUAL_START = "gr.corolla.app.ACTION_MANUAL_START"
         const val ACTION_BT_DISCONNECTED = "gr.corolla.app.ACTION_BT_DISCONNECTED"
         const val ACTION_STOP_DRIVE = "gr.corolla.app.ACTION_STOP_DRIVE"
+        const val EXTRA_VEHICLE_ID = "gr.corolla.app.EXTRA_VEHICLE_ID"
 
         private const val GPS_MIN_TIME_MS = 3000L
         private const val MAINTENANCE_CHECK_INTERVAL_MS = 60_000L
@@ -608,12 +627,15 @@ class TrackingService : Service() {
         private const val CHECKPOINT_INTERVAL_MS = 30_000L
         private const val CHECKPOINT_DELTA_KM = 0.5
 
-        fun startSafely(context: Context, action: String): Boolean {
+        fun startSafely(context: Context, action: String, vehicleId: String? = null): Boolean {
             if (!PermissionHelper.hasFineLocation(context)) {
                 return false
             }
             val intent = Intent(context, TrackingService::class.java).apply {
                 this.action = action
+                if (!vehicleId.isNullOrBlank()) {
+                    putExtra(EXTRA_VEHICLE_ID, vehicleId)
+                }
             }
             return try {
                 context.startForegroundService(intent)

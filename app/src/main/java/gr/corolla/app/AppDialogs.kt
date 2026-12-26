@@ -937,15 +937,320 @@ object AppDialogs {
         )
     }
 
+    fun showGarageSwitcherSheet(
+        activity: Activity,
+        p: ThemePalette,
+        prefs: PrefsRepository,
+        anchor: View? = null,
+        onSwitchVehicle: (String) -> Unit,
+        onAddVehicle: () -> Unit,
+        onOpenVehicleInfo: () -> Unit
+    ) {
+        val summaries = prefs.getGarageSummaries(LocalDate.now().toEpochDay())
+        val subtitle = if (summaries.size == 1) {
+            "1 όχημα • Προσθέστε και δεύτερο ανεξάρτητο όχημα"
+        } else {
+            "${summaries.size} ανεξάρτητα οχήματα • Πατήστε για εναλλαγή"
+        }
+
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = "Τα οχήματά μου",
+            subtitle = subtitle,
+            mode = SheetMode.CONTAINER_EXPAND,
+            anchor = anchor,
+            contentBuilder = { body, handle ->
+                val listGroup = UiTheme.createGroupedSurface(activity, p, bottomMarginDp = 12)
+                summaries.forEachIndexed { idx, s ->
+                    if (idx > 0) listGroup.addView(UiTheme.insetDivider(activity, p, startMarginDp = 16))
+                    val carAccent = UiTheme.resolvePalette(p.isDark, s.appearance).accent
+                    val alerts = buildList {
+                        if (s.overdueCount > 0) add("${s.overdueCount} εκπρόθ.")
+                        if (s.soonCount > 0) add("${s.soonCount} σύντομα")
+                    }.joinToString(" • ")
+                    val baseSub = "${s.profile.subtitleLine()} • ${s.appearance.odometerStyle.label} • ${MaintenanceEvaluator.formatKmWhole(s.odometerKm)}"
+                    val subLine = if (alerts.isNotEmpty()) "$baseSub\n$alerts" else baseSub
+
+                    val row = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        isClickable = true
+                        isFocusable = true
+                        minimumHeight = UiTheme.dp(activity, 60)
+                        background = UiTheme.rippleBg(activity, if (s.isActive) p.accentSoftBg else android.graphics.Color.TRANSPARENT, 0)
+                        setPadding(
+                            UiTheme.dp(activity, 14),
+                            UiTheme.dp(activity, 12),
+                            UiTheme.dp(activity, 14),
+                            UiTheme.dp(activity, 12)
+                        )
+                        setOnClickListener {
+                            if (s.isActive) {
+                                handle.dismiss()
+                            } else {
+                                AppMotion.confirmHaptic(this)
+                                handle.dismiss()
+                                onSwitchVehicle(s.id)
+                            }
+                        }
+                    }
+                    row.addView(UiTheme.statusDot(activity, carAccent, 11))
+                    val textCol = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            marginEnd = UiTheme.dp(activity, 8)
+                        }
+                    }
+                    textCol.addView(TextView(activity).apply {
+                        text = s.profile.resolvedDisplayName()
+                        setTextColor(p.textPrimary)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                        typeface = Typeface.DEFAULT_BOLD
+                    })
+                    textCol.addView(TextView(activity).apply {
+                        text = subLine
+                        setTextColor(if (s.overdueCount > 0) p.overdueColor else p.textSecondary)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                        setLineSpacing(UiTheme.dp(activity, 2).toFloat(), 1f)
+                        setPadding(0, UiTheme.dp(activity, 2), 0, 0)
+                    })
+                    row.addView(textCol)
+                    if (s.isActive) {
+                        row.addView(UiTheme.createBadge(activity, "Ενεργό", carAccent, p.cardBg))
+                    } else {
+                        row.addView(TextView(activity).apply {
+                            text = "›"
+                            setTextColor(p.textSecondary)
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+                        })
+                    }
+                    listGroup.addView(row)
+                }
+                body.addView(listGroup)
+
+                body.addView(actionButton(activity, p, "+ Προσθήκη νέου αυτοκινήτου", primary = true) {
+                    handle.dismiss()
+                    onAddVehicle()
+                })
+                body.addView(actionButton(activity, p, "Στοιχεία & επεξεργασία τρέχοντος", bottomMarginDp = 0) {
+                    handle.dismiss()
+                    onOpenVehicleInfo()
+                })
+            }
+        )
+    }
+
+    fun showAddVehicleSheet(
+        activity: Activity,
+        p: ThemePalette,
+        prefs: PrefsRepository,
+        anchor: View? = null,
+        onVehicleCreated: (String) -> Unit
+    ) {
+        val currentApp = prefs.getAppAppearance()
+        val allStyles = OdometerStyle.values().toList()
+        var selectedOdoStyle = allStyles[(allStyles.indexOf(currentApp.odometerStyle) + 1) % allStyles.size]
+        val allAccents = AccentPreset.values().toList()
+        var selectedAccent = allAccents[(allAccents.indexOf(currentApp.accentPreset) + 1) % allAccents.size]
+        var selectedFuel = FuelType.PETROL
+        var selectedTiming = TimingType.CHAIN
+
+        val maxYear = LocalDate.now().year.coerceAtLeast(2026)
+        val years = Array(maxYear - 1979) { (maxYear - it).toString() }
+        val initYearIdx = years.indexOf("2020").takeIf { it >= 0 } ?: 0
+
+        val makeInput = TactileControls.createStyledInput(activity, p, "π.χ. Toyota, VW, Peugeot")
+        val modelInput = TactileControls.createStyledInput(activity, p, "π.χ. Yaris, Golf, 208")
+        val engineInput = TactileControls.createStyledInput(activity, p, "π.χ. 1.0 TSI, 1.5 Hybrid")
+        lateinit var yearWheel: TactileControls.WheelPickerController
+        lateinit var odoDrum: TactileControls.OdometerDrumController
+
+        AppSheet.show(
+            activity = activity,
+            p = p,
+            title = "Νέο αυτοκίνητο",
+            subtitle = "Ανεξάρτητα σέρβις, καντράν, διαδρομές & χρώμα",
+            mode = SheetMode.BOTTOM_SHEET,
+            anchor = anchor,
+            contentBuilder = { body, _ ->
+                body.addView(fieldLabel(activity, p, "Δημοφιλείς μάρκες"))
+                val popularMakes = listOf("Toyota", "VW", "Peugeot", "Hyundai", "BMW", "Opel", "Ford", "Fiat", "Kia", "Mercedes", "Nissan", "Tesla")
+                val makeChips = LinkedHashMap<String, TextView>()
+                body.addView(buildChipGrid(activity, popularMakes, columns = 4) { makeName ->
+                    makeSelectableChip(activity, p, makeName, false) {
+                        makeInput.setText(makeName)
+                        makeInput.setSelection(makeName.length)
+                        makeChips.forEach { (name, tv) -> styleChip(activity, p, tv, name == makeName) }
+                    }.also { makeChips[makeName] = it }
+                })
+
+                body.addView(fieldLabel(activity, p, "Μάρκα"))
+                body.addView(makeInput)
+                body.addView(fieldLabel(activity, p, "Μοντέλο"))
+                body.addView(modelInput)
+
+                yearWheel = TactileControls.createAlarmWheelPicker(
+                    context = activity, p = p, label = "Έτος κυκλοφορίας",
+                    displayValues = years, initialIndex = initYearIdx, wheelHeightDp = 104
+                )
+                body.addView(yearWheel.view)
+
+                val schedulePreview = TextView(activity).apply {
+                    setTextColor(p.textSecondary)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setLineSpacing(UiTheme.dp(activity, 2).toFloat(), 1f)
+                    background = UiTheme.roundedRect(activity, p.secondaryBtnBg, 10, p.cardBorder, 1)
+                    val pad = UiTheme.dp(activity, 10)
+                    setPadding(pad, pad, pad, pad)
+                    layoutParams = topMarginLp(activity, 4).apply { bottomMargin = UiTheme.dp(activity, 6) }
+                }
+                val fuelChips = mutableMapOf<FuelType, TextView>()
+                val timingLabel = fieldLabel(activity, p, "Χρονισμός κινητήρα")
+                val timingChips = mutableMapOf<TimingType, TextView>()
+                lateinit var timingGrid: LinearLayout
+
+                fun refreshFuelTiming() {
+                    fuelChips.forEach { (ft, tv) -> styleChip(activity, p, tv, ft == selectedFuel) }
+                    val isEv = selectedFuel == FuelType.ELECTRIC
+                    timingLabel.visibility = if (isEv) View.GONE else View.VISIBLE
+                    timingGrid.visibility = if (isEv) View.GONE else View.VISIBLE
+                    if (isEv) selectedTiming = TimingType.NONE
+                    else if (selectedTiming == TimingType.NONE) selectedTiming = TimingType.CHAIN
+                    timingChips.forEach { (tt, tv) -> styleChip(activity, p, tv, tt == selectedTiming) }
+                    schedulePreview.text = "Πρόγραμμα που θα δημιουργηθεί:\n${OnboardingLogic.buildSchedulePreviewSummary(selectedFuel, selectedTiming)}"
+                }
+
+                body.addView(fieldLabel(activity, p, "Τύπος καυσίμου"))
+                body.addView(buildChipGrid(activity, FuelType.values().toList(), columns = 3) { ft ->
+                    makeSelectableChip(activity, p, ft.shortLabel, ft == selectedFuel) {
+                        selectedFuel = ft
+                        refreshFuelTiming()
+                    }.also { fuelChips[ft] = it }
+                })
+                timingGrid = buildChipGrid(activity, listOf(TimingType.CHAIN, TimingType.BELT), columns = 2) { tt ->
+                    makeSelectableChip(activity, p, tt.label, tt == selectedTiming) {
+                        selectedTiming = tt
+                        refreshFuelTiming()
+                    }.also { timingChips[tt] = it }
+                }
+                body.addView(timingLabel)
+                body.addView(timingGrid)
+                body.addView(schedulePreview)
+                refreshFuelTiming()
+
+                body.addView(fieldLabel(activity, p, "Κινητήρας (προαιρετικό)"))
+                body.addView(engineInput)
+
+                odoDrum = TactileControls.createOdometerDrumPicker(
+                    activity, p, 0.0, "ΑΡΧΙΚΑ ΧΙΛΙΟΜΕΤΡΑ", wheelHeightDp = 104
+                )
+                body.addView(odoDrum.view.apply { layoutParams = topMarginLp(activity, 10) })
+
+                body.addView(fieldLabel(activity, p, "Στυλ καντράν / οδομέτρου"))
+                val styleChips = mutableMapOf<OdometerStyle, TextView>()
+                body.addView(buildChipGrid(activity, allStyles, columns = 2) { style ->
+                    makeSelectableChip(activity, p, style.label, style == selectedOdoStyle) {
+                        selectedOdoStyle = style
+                        styleChips.forEach { (st, tv) -> styleChip(activity, p, tv, st == selectedOdoStyle) }
+                    }.also { styleChips[style] = it }
+                })
+
+                body.addView(fieldLabel(activity, p, "Χρώμα έμφασης (για αυτό το όχημα)"))
+                val accentRows = mutableMapOf<AccentPreset, LinearLayout>()
+                fun refreshAccents() {
+                    accentRows.forEach { (preset, rowView) ->
+                        val isSel = preset == selectedAccent
+                        rowView.background = if (isSel) {
+                            UiTheme.roundedRect(activity, p.accentSoftBg, 10, preset.colorInt, 2)
+                        } else {
+                            UiTheme.roundedRect(activity, p.secondaryBtnBg, 10, p.cardBorder, 1)
+                        }
+                    }
+                }
+                body.addView(buildChipGrid(activity, allAccents, columns = 2) { preset ->
+                    LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        isClickable = true
+                        isFocusable = true
+                        setPadding(UiTheme.dp(activity, 10), UiTheme.dp(activity, 9), UiTheme.dp(activity, 8), UiTheme.dp(activity, 9))
+                        addView(UiTheme.statusDot(activity, preset.colorInt, 10))
+                        addView(TextView(activity).apply {
+                            text = preset.label
+                            setTextColor(p.textPrimary)
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                            typeface = Typeface.DEFAULT_BOLD
+                            maxLines = 1
+                        })
+                        setOnClickListener {
+                            AppMotion.tickHaptic(this)
+                            selectedAccent = preset
+                            refreshAccents()
+                        }
+                    }.also { accentRows[preset] = it }
+                })
+                refreshAccents()
+            },
+            footerBuilder = { footer, handle ->
+                footer.addView(UiTheme.createButton(activity, p, "Ακύρωση").apply {
+                    layoutParams = footerBtnLp(activity, marginEndDp = 8)
+                    setOnClickListener { handle.dismiss() }
+                })
+                footer.addView(UiTheme.createButton(activity, p, "Προσθήκη", primary = true).apply {
+                    layoutParams = footerBtnLp(activity)
+                    setOnClickListener {
+                        val make = makeInput.text?.toString()?.trim().orEmpty()
+                        val model = modelInput.text?.toString()?.trim().orEmpty()
+                        if (make.isEmpty() && model.isEmpty()) {
+                            handle.showError("Συμπληρώστε τουλάχιστον μάρκα ή μοντέλο.")
+                            return@setOnClickListener
+                        }
+                        val display = listOf(make, model).filter { it.isNotEmpty() }.joinToString(" ")
+                        val profile = VehicleProfile(
+                            displayName = display,
+                            make = make,
+                            model = model,
+                            modelSpec = display,
+                            year = years[yearWheel.getValue()],
+                            engine = engineInput.text?.toString()?.trim().orEmpty(),
+                            fuelType = selectedFuel,
+                            timingType = selectedTiming,
+                            fuel = selectedFuel.label
+                        )
+                        val newAppearance = AppAppearance(
+                            themeMode = currentApp.themeMode,
+                            accentPreset = selectedAccent,
+                            customAccentHex = null,
+                            surfaceStyle = currentApp.surfaceStyle,
+                            odometerStyle = selectedOdoStyle
+                        )
+                        val newId = prefs.addNewVehicle(
+                            profile = profile,
+                            initialOdometerKm = odoDrum.getKm(),
+                            appearance = newAppearance,
+                            activateImmediately = true
+                        )
+                        AppMotion.confirmHaptic(this)
+                        handle.dismiss()
+                        onVehicleCreated(newId)
+                    }
+                })
+            }
+        )
+    }
+
     fun showVehicleInfoDialog(
         activity: Activity,
         p: ThemePalette,
         prefs: PrefsRepository,
         anchor: View? = null,
         onVehicleChanged: () -> Unit,
-        onOpenAppearance: () -> Unit
+        onOpenAppearance: () -> Unit,
+        onDeleteVehicle: (() -> Unit)? = null
     ) {
         val profile = prefs.getVehicleProfile()
+        val canDelete = prefs.getAllVehicleIds().size > 1 && onDeleteVehicle != null
         AppSheet.show(
             activity = activity,
             p = p,
@@ -998,10 +1303,26 @@ object AppDialogs {
                     handle.dismiss()
                     onOpenAppearance()
                 })
-                body.addView(actionButton(activity, p, "Οδηγός νέου οχήματος", bottomMarginDp = 0) {
+                body.addView(actionButton(activity, p, "Οδηγός νέου οχήματος", bottomMarginDp = if (canDelete) 8 else 0) {
                     handle.dismiss()
                     showVehicleSetupWizard(activity, p, prefs, isFirstRun = false, anchor = anchor, onCompleted = onVehicleChanged)
                 })
+                if (canDelete) {
+                    body.addView(actionButton(activity, p, "Διαγραφή οχήματος", softDanger = true, bottomMarginDp = 0) {
+                        handle.dismiss()
+                        showConfirmSheet(
+                            activity = activity,
+                            p = p,
+                            title = "Διαγραφή οχήματος",
+                            message = "Να διαγραφεί οριστικά το «${profile.resolvedDisplayName()}» με όλα τα σέρβις, έγγραφα και διαδρομές του; Τα υπόλοιπα οχήματα δεν επηρεάζονται.",
+                            confirmLabel = "Διαγραφή",
+                            danger = true,
+                            anchor = anchor
+                        ) {
+                            onDeleteVehicle?.invoke()
+                        }
+                    })
+                }
             }
         )
     }

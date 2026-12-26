@@ -34,8 +34,8 @@ android {
         applicationId = "gr.corolla.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 15
-        versionName = "1.0.0"
+        versionCode = 16
+        versionName = "1.1.0"
         buildConfigField("String", "GITHUB_REPO", "\"Xilolos/CarMonitor\"")
     }
 

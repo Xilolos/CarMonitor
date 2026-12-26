@@ -148,5 +148,17 @@ class AppUpdaterTest {
         val cId = NotificationHelper.carAlertNotifId("engine_oil")
         assertTrue(mId in 100_000 until 200_000)
         assertTrue(cId in 200_000 until 300_000)
+
+        val mDefault = NotificationHelper.maintenanceNotifId("engine_oil", DEFAULT_VEHICLE_ID)
+        val mSecond = NotificationHelper.maintenanceNotifId("engine_oil", "veh_2")
+        assertEquals(mId, mDefault)
+        assertTrue(mSecond in 100_000 until 200_000)
+        assertTrue(mDefault != mSecond)
+
+        val cDefault = NotificationHelper.carAlertNotifId("tires_rotation", DEFAULT_VEHICLE_ID)
+        val cSecond = NotificationHelper.carAlertNotifId("tires_rotation", "veh_2")
+        assertTrue(cDefault in 200_000 until 300_000)
+        assertTrue(cSecond in 200_000 until 300_000)
+        assertTrue(cDefault != cSecond)
     }
 }

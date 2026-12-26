@@ -110,28 +110,37 @@ object MaintenanceChecker {
         context: Context,
         todayEpochDay: Long = LocalDate.now().toEpochDay()
     ) {
-        val prefs = PrefsRepository(context)
-        prefs.ensureDefaultsSeeded()
-        val odo = prefs.getOdometerKm()
-        val globalLead = prefs.getGlobalLeadKm()
+        val rootPrefs = PrefsRepository(context)
+        rootPrefs.ensureDefaultsSeeded()
+        val allIds = rootPrefs.getAllVehicleIds()
+        val isMultiCar = allIds.size > 1
 
-        checkMaintenanceItems(context, prefs, odo, todayEpochDay, globalLead)
-        checkDocuments(context, prefs, todayEpochDay)
-        if (prefs.getVehicleProfile().fuelType.usesEngineOil) {
-            checkOilLevel(context, prefs, odo)
+        for (vId in allIds) {
+            val prefs = rootPrefs.forVehicle(vId)
+            val odo = prefs.getOdometerKm()
+            val globalLead = prefs.getGlobalLeadKm()
+            val prefix = if (isMultiCar) prefs.getVehicleProfile().resolvedDisplayName() else null
+
+            checkMaintenanceItems(context, prefs, odo, todayEpochDay, globalLead, vId, prefix)
+            checkDocuments(context, prefs, todayEpochDay, vId, prefix)
+            if (prefs.getVehicleProfile().fuelType.usesEngineOil) {
+                checkOilLevel(context, prefs, odo, vId, prefix)
+            }
+            checkTiresAndBattery(context, prefs, odo, todayEpochDay, vId, prefix)
+            if (prefs.getLpgTankState().enabled) {
+                checkLpgTank(context, prefs, odo, vId, prefix)
+            }
+            checkCustomChecks(context, prefs, odo, todayEpochDay, vId, prefix)
         }
-        checkTiresAndBattery(context, prefs, odo, todayEpochDay)
-        if (prefs.getLpgTankState().enabled) {
-            checkLpgTank(context, prefs, odo)
-        }
-        checkCustomChecks(context, prefs, odo, todayEpochDay)
     }
 
     private fun checkCustomChecks(
         context: Context,
         prefs: PrefsRepository,
         odo: Double,
-        todayEpochDay: Long
+        todayEpochDay: Long,
+        vehicleId: String,
+        vehiclePrefix: String?
     ) {
         for (check in prefs.getCustomChecks()) {
             val eval = MaintenanceEvaluator.evaluateCustomCheck(check, odo, todayEpochDay)
@@ -142,7 +151,9 @@ object MaintenanceChecker {
                         context = context,
                         key = "custom_check_${check.id}",
                         title = "Ώρα για έλεγχο: ${check.name}",
-                        body = MaintenanceEvaluator.formatCustomCheckRemaining(eval)
+                        body = MaintenanceEvaluator.formatCustomCheckRemaining(eval),
+                        vehicleId = vehicleId,
+                        vehiclePrefix = vehiclePrefix
                     )
                     if (posted) {
                         prefs.updateCustomCheckNotificationState(check.id, cycle, cycle)
@@ -153,7 +164,9 @@ object MaintenanceChecker {
                         context = context,
                         key = "custom_check_${check.id}",
                         title = "Πλησιάζει έλεγχος: ${check.name}",
-                        body = MaintenanceEvaluator.formatCustomCheckRemaining(eval)
+                        body = MaintenanceEvaluator.formatCustomCheckRemaining(eval),
+                        vehicleId = vehicleId,
+                        vehiclePrefix = vehiclePrefix
                     )
                     if (posted) {
                         prefs.updateCustomCheckNotificationState(check.id, cycle, check.notifiedOverdueCycleKey)
@@ -172,19 +185,21 @@ object MaintenanceChecker {
         prefs: PrefsRepository,
         odo: Double,
         todayEpochDay: Long,
-        globalLead: Int
+        globalLead: Int,
+        vehicleId: String,
+        vehiclePrefix: String?
     ) {
         for (item in prefs.getItems()) {
             val eval = MaintenanceEvaluator.evaluate(item, odo, todayEpochDay, globalLead)
             val cycle = item.cycleKey()
             when (decideAction(item, eval)) {
                 CycleAlertAction.NOTIFY_OVERDUE -> {
-                    if (NotificationHelper.notifyMaintenance(context, eval, isOverdue = true)) {
+                    if (NotificationHelper.notifyMaintenance(context, eval, isOverdue = true, vehicleId = vehicleId, vehiclePrefix = vehiclePrefix)) {
                         prefs.updateItemNotificationState(item.id, cycle, cycle)
                     }
                 }
                 CycleAlertAction.NOTIFY_SOON -> {
-                    if (NotificationHelper.notifyMaintenance(context, eval, isOverdue = false)) {
+                    if (NotificationHelper.notifyMaintenance(context, eval, isOverdue = false, vehicleId = vehicleId, vehiclePrefix = vehiclePrefix)) {
                         prefs.updateItemNotificationState(item.id, cycle, item.notifiedOverdueCycleKey)
                     }
                 }
@@ -199,7 +214,9 @@ object MaintenanceChecker {
     private fun checkDocuments(
         context: Context,
         prefs: PrefsRepository,
-        todayEpochDay: Long
+        todayEpochDay: Long,
+        vehicleId: String,
+        vehiclePrefix: String?
     ) {
         for (doc in prefs.getDocuments()) {
             val eval = MaintenanceEvaluator.evaluateDocument(doc, todayEpochDay)
@@ -210,7 +227,9 @@ object MaintenanceChecker {
                         context = context,
                         key = "doc_${doc.id}",
                         title = "Έληξε: ${doc.name}",
-                        body = MaintenanceEvaluator.formatDocumentRemaining(eval)
+                        body = MaintenanceEvaluator.formatDocumentRemaining(eval),
+                        vehicleId = vehicleId,
+                        vehiclePrefix = vehiclePrefix
                     )
                     if (posted) {
                         prefs.updateDocumentNotificationState(doc.id, cycle, cycle)
@@ -221,7 +240,9 @@ object MaintenanceChecker {
                         context = context,
                         key = "doc_${doc.id}",
                         title = "Λήγει σύντομα: ${doc.name}",
-                        body = MaintenanceEvaluator.formatDocumentRemaining(eval)
+                        body = MaintenanceEvaluator.formatDocumentRemaining(eval),
+                        vehicleId = vehicleId,
+                        vehiclePrefix = vehiclePrefix
                     )
                     if (posted) {
                         prefs.updateDocumentNotificationState(doc.id, cycle, doc.notifiedOverdueKey)
@@ -235,7 +256,13 @@ object MaintenanceChecker {
         }
     }
 
-    private fun checkOilLevel(context: Context, prefs: PrefsRepository, odo: Double) {
+    private fun checkOilLevel(
+        context: Context,
+        prefs: PrefsRepository,
+        odo: Double,
+        vehicleId: String,
+        vehiclePrefix: String?
+    ) {
         val state = prefs.getOilCheckState()
         val eval = MaintenanceEvaluator.evaluateOilCheck(state, odo)
         val cycle = state.cycleKey()
@@ -245,7 +272,9 @@ object MaintenanceChecker {
                     context = context,
                     key = "oil_level_check",
                     title = "Έλεγχος στάθμης λαδιού",
-                    body = "Ελέγξτε τον δείκτη λαδιού και συμπληρώστε αν χρειάζεται."
+                    body = "Ελέγξτε τον δείκτη λαδιού και συμπληρώστε αν χρειάζεται.",
+                    vehicleId = vehicleId,
+                    vehiclePrefix = vehiclePrefix
                 )
                 if (posted) {
                     prefs.saveOilCheckState(state.copy(notifiedCycleKey = cycle))
@@ -260,11 +289,13 @@ object MaintenanceChecker {
         context: Context,
         prefs: PrefsRepository,
         odo: Double,
-        todayEpochDay: Long
+        todayEpochDay: Long,
+        vehicleId: String,
+        vehiclePrefix: String?
     ) {
         val state = prefs.getTireBatteryState()
         val eval = MaintenanceEvaluator.evaluateTireBattery(state, odo, todayEpochDay)
-        val vehicleName = prefs.getVehicleProfile().displayName
+        val vehicleName = prefs.getVehicleProfile().resolvedDisplayName()
         var updated = state
 
         val repCycle = updated.tireReplacementCycleKey()
@@ -273,7 +304,7 @@ object MaintenanceChecker {
                 val (title, body) = MaintenanceEvaluator.formatTireReplacementAlert(
                     vehicleName, updated, eval, isOverdue = true
                 )
-                if (NotificationHelper.notifyCarAlert(context, "tires_replacement", title, body)) {
+                if (NotificationHelper.notifyCarAlert(context, "tires_replacement", title, body, vehicleId = vehicleId, vehiclePrefix = vehiclePrefix)) {
                     updated = updated.copy(
                         tireReplaceNotifiedSoonKey = repCycle,
                         tireReplaceNotifiedOverdueKey = repCycle
@@ -284,7 +315,7 @@ object MaintenanceChecker {
                 val (title, body) = MaintenanceEvaluator.formatTireReplacementAlert(
                     vehicleName, updated, eval, isOverdue = false
                 )
-                if (NotificationHelper.notifyCarAlert(context, "tires_replacement", title, body)) {
+                if (NotificationHelper.notifyCarAlert(context, "tires_replacement", title, body, vehicleId = vehicleId, vehiclePrefix = vehiclePrefix)) {
                     updated = updated.copy(tireReplaceNotifiedSoonKey = repCycle)
                 }
             }
@@ -311,7 +342,7 @@ object MaintenanceChecker {
                     else ->
                         "Ελέγξτε την εναλλαγή ελαστικών μπρος-πίσω."
                 }
-                if (NotificationHelper.notifyCarAlert(context, "tires_rotation", title, body)) {
+                if (NotificationHelper.notifyCarAlert(context, "tires_rotation", title, body, vehicleId = vehicleId, vehiclePrefix = vehiclePrefix)) {
                     updated = updated.copy(tireNotifiedCycleKey = rotKey)
                 }
             }
@@ -328,7 +359,7 @@ object MaintenanceChecker {
                 } else {
                     "Μπαταρία 12V: πλησιάζει τα 4 έτη"
                 }
-                if (NotificationHelper.notifyCarAlert(context, "battery12v", title, "Ηλικία μπαταρίας: $age")) {
+                if (NotificationHelper.notifyCarAlert(context, "battery12v", title, "Ηλικία μπαταρίας: $age", vehicleId = vehicleId, vehiclePrefix = vehiclePrefix)) {
                     updated = updated.copy(batteryNotifiedCycleKey = batKey)
                 }
             }
@@ -341,7 +372,13 @@ object MaintenanceChecker {
         }
     }
 
-    private fun checkLpgTank(context: Context, prefs: PrefsRepository, odo: Double) {
+    private fun checkLpgTank(
+        context: Context,
+        prefs: PrefsRepository,
+        odo: Double,
+        vehicleId: String,
+        vehiclePrefix: String?
+    ) {
         val state = prefs.getLpgTankState()
         val eval = MaintenanceEvaluator.evaluateLpgTank(state, odo)
         val cycle = state.cycleKey()
@@ -352,7 +389,9 @@ object MaintenanceChecker {
                     context = context,
                     key = "lpg_refuel",
                     title = "Γέμισμα υγραερίου (LPG) τώρα!",
-                    body = "Έχετε κάνει ${MaintenanceEvaluator.formatKmWhole(driven)} από το τελευταίο γέμισμα (όριο ${MaintenanceEvaluator.formatKmWhole(state.rangeKm)})."
+                    body = "Έχετε κάνει ${MaintenanceEvaluator.formatKmWhole(driven)} από το τελευταίο γέμισμα (όριο ${MaintenanceEvaluator.formatKmWhole(state.rangeKm)}).",
+                    vehicleId = vehicleId,
+                    vehiclePrefix = vehiclePrefix
                 )
                 if (posted) {
                     prefs.saveLpgTankState(
@@ -367,7 +406,9 @@ object MaintenanceChecker {
                     context = context,
                     key = "lpg_refuel",
                     title = "Ώρα για γέμισμα υγραερίου (LPG)",
-                    body = "Έχετε κάνει ${MaintenanceEvaluator.formatKmWhole(driven)} • απομένουν περίπου ${MaintenanceEvaluator.formatKmWhole(remaining)}."
+                    body = "Έχετε κάνει ${MaintenanceEvaluator.formatKmWhole(driven)} • απομένουν περίπου ${MaintenanceEvaluator.formatKmWhole(remaining)}.",
+                    vehicleId = vehicleId,
+                    vehiclePrefix = vehiclePrefix
                 )
                 if (posted) {
                     prefs.saveLpgTankState(state.copy(notifiedSoonCycleKey = cycle))
