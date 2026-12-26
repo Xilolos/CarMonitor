@@ -102,6 +102,8 @@ If building on Windows under a non-ASCII path (e.g. `D:\Έγγραφα\...`), ru
 | `PermissionHelper.kt` | Runtime permission, battery optimization, and Settings intent helpers. |
 
 ### Resources & Config
+- `README.md`: illustrated Greek documentation covering features, odometer styles, 4-tab UI, Multi-Vehicle Garage, Tactile Controls, Bluetooth auto-tracking architecture, vehicle schedules, Release/Debug installation, JSON v2 backups, build instructions, and permissions/privacy.
+- `docs/images/`: 5 Retina (2x) PNG showcases embedded in `README.md` (`hero-banner.png`, `odometer-styles.png`, `screens-overview.png`, `garage-and-controls.png`, `architecture-flow.png`).
 - `DESIGN.md`: permanent UI/UX design system & anti-AI-slop guardrails (Operate mode, banned patterns, flat grouped surfaces, IA map).
 - `app/src/main/res/drawable/`: universal speedometer/odometer launcher icons (`ic_launcher_background.xml`, `ic_launcher_foreground.xml`, `ic_launcher_monochrome.xml`), monochrome gauge `ic_notification.xml`, app-bar icons (`ic_settings.xml`, `ic_back.xml`), and 4 bottom-nav icons (`ic_tab_car.xml`, `ic_tab_service.xml`, `ic_tab_trips.xml`, `ic_tab_folder.xml`).
 - `app/src/main/res/values/strings.xml`: release label `CarMonitor`.
@@ -115,10 +117,10 @@ If building on Windows under a non-ASCII path (e.g. `D:\Έγγραφα\...`), ru
 - `android:allowBackup="false"`.
 - Components: `MainActivity`, `TrackingService` (`location`), `CarCompanionService`, `BluetoothWakeReceiver`, `BootReceiver`, `MaintenanceAlarmReceiver`, `UpdateInstallReceiver`.
 
-### Unit Tests (`app/src/test/java/gr/corolla/app/` — 5 files, 44 tests total)
+### Unit Tests (`app/src/test/java/gr/corolla/app/` — 5 files, 47 tests total)
 - `AppUpdaterTest.kt` (4 tests)
 - `DistanceFilterTest.kt` (4 tests)
-- `JsonCodecTest.kt` (8 tests)
+- `JsonCodecTest.kt` (11 tests)
 - `MaintenanceEvaluatorTest.kt` (25 tests)
 - `OnboardingLogicTest.kt` (3 tests)
 
@@ -203,3 +205,4 @@ If building on Windows under a non-ASCII path (e.g. `D:\Έγγραφα\...`), ru
 | 2026-12-26 | v2.4.0 (`versionCode 14`): Full-screen 5-step guided Onboarding (`OnboardingLogic.kt`, `OnboardingController.kt`, `PrefsRepository.isOnboardingCompleted()`): introduces app value, configures vehicle with live tailored schedule preview, odometer & style with live preview drum, sequential Android 11–14+ permissions with clear Greek rationale & permanent-denial fallback, optional Bluetooth/Companion setup & summary, saved state restoration, deferred auto-update prompt while onboarding is open, re-launchable from Settings (`Οδηγός αρχικής ρύθμισης`), plus `OnboardingLogicTest.kt`. | 44/44 |
 | 2026-12-26 | **v1.0.0 Stable Release (`versionCode 15`)**: First official public stable Release (`gr.corolla.app`, R8-minified & signed with `CN=CarMonitor, OU=Mobile, O=Xilolos, C=GR`), published as Latest GitHub Release `v1.0.0` (`CarMonitor-v1.0.0-release.apk`), and hardened `.github/workflows/android-build.yml` so CI never overwrites signed releases when keystore secrets are absent. | 44/44 |
 | 2026-12-26 | **v1.1.0 Multi-Vehicle Garage (`versionCode 16`)**: Full independent multi-vehicle support! Tap top-left `<Vehicle> ▾` header (or `Ρυθμίσεις → Όχημα → Οχήματα / Εναλλαγή`) to open `showGarageSwitcherSheet` with colored accent dots, odometer style, km, and overdue/soon counts; add cars via `showAddVehicleSheet` with independent fuel/timing schedule preview, odometer style, and accent color; safe deletion of secondary/active cars when `> 1` exist; isolated `SharedPreferences` (`default` stays in `corolla_e110_prefs`, extra cars in `carmonitor_veh_<id>`); multi-vehicle BT auto-detection, `CompanionHelper` multi-address observation, `TrackingService` per-vehicle routing & recording-other-car status, vehicle-scoped notifications with `[Name]` prefix & `EXTRA_VEHICLE_ID` deep links, `schemaVersion = 2` multi-vehicle JSON backup (legacy v1 compatible), and 3 new unit tests. | 47/47 |
+| 2026-12-26 | Added illustrated Greek `README.md` with 5 visually verified 2x Retina PNG showcases in `docs/images/` (`hero-banner.png`, `odometer-styles.png`, `screens-overview.png`, `garage-and-controls.png`, `architecture-flow.png`), and synced `AGENTS.md` unit-test table (`47/47`). | 47/47 |
